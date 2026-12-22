@@ -41,10 +41,29 @@ class AppTheme {
   // Logo
   static const Color logoOutline    = Color(0xFF2E5B8A);
 
+  static const TextTheme _mediumTextTheme = TextTheme(
+    displayLarge: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: textPrimary),
+    displayMedium: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: textPrimary),
+    displaySmall: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: textPrimary),
+    headlineLarge: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: textPrimary),
+    headlineMedium: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: textPrimary),
+    headlineSmall: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700, color: textPrimary),
+    titleLarge: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700, color: textPrimary),
+    titleMedium: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: textPrimary),
+    titleSmall: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: textPrimary),
+    bodyLarge: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: textPrimary),
+    bodyMedium: TextStyle(fontSize: 13, fontWeight: FontWeight.w400, color: textPrimary),
+    bodySmall: TextStyle(fontSize: 12, fontWeight: FontWeight.w400, color: textSecondary),
+    labelLarge: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: textPrimary),
+    labelMedium: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: textSecondary),
+    labelSmall: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: textSecondary),
+  );
+
   static ThemeData get lightTheme {
     return ThemeData(
       useMaterial3: true,
       fontFamily: 'Poppins',
+      textTheme: _mediumTextTheme,
       scaffoldBackgroundColor: background,
       colorScheme: const ColorScheme.light(
         primary: primary,
@@ -60,9 +79,9 @@ class AppTheme {
         iconTheme: IconThemeData(color: Colors.white),
         titleTextStyle: TextStyle(
           color: Colors.white,
-          fontSize: 18,
-          fontWeight: FontWeight.w800,
-          letterSpacing: 0.5,
+          fontSize: 16.5,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.4,
           fontFamily: 'Poppins',
         ),
       ),
@@ -72,16 +91,20 @@ class AppTheme {
         unselectedItemColor: textLight,
         type: BottomNavigationBarType.fixed,
         elevation: 10,
-        selectedLabelStyle: TextStyle(fontSize: 10, fontWeight: FontWeight.w700),
-        unselectedLabelStyle: TextStyle(fontSize: 10),
+        selectedLabelStyle: TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+        unselectedLabelStyle: TextStyle(fontSize: 11),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
           backgroundColor: primary,
           foregroundColor: Colors.white,
-          minimumSize: const Size.fromHeight(52),
+          minimumSize: const Size.fromHeight(50),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-          textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+          textStyle: const TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w700,
+            fontFamily: 'Poppins',
+          ),
           elevation: 0,
         ),
       ),
@@ -89,9 +112,51 @@ class AppTheme {
         style: OutlinedButton.styleFrom(
           foregroundColor: primary,
           side: const BorderSide(color: primary),
-          minimumSize: const Size.fromHeight(52),
+          minimumSize: const Size.fromHeight(50),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-          textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+          textStyle: const TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            fontFamily: 'Poppins',
+          ),
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          textStyle: const TextStyle(
+            fontSize: 13.5,
+            fontWeight: FontWeight.w600,
+            fontFamily: 'Poppins',
+          ),
+        ),
+      ),
+      listTileTheme: const ListTileThemeData(
+        titleTextStyle: TextStyle(
+          fontSize: 14,
+          fontWeight: FontWeight.w600,
+          color: textPrimary,
+          fontFamily: 'Poppins',
+        ),
+        subtitleTextStyle: TextStyle(
+          fontSize: 12.5,
+          color: textSecondary,
+          fontFamily: 'Poppins',
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        titleTextStyle: const TextStyle(
+          fontSize: 16.5,
+          fontWeight: FontWeight.w800,
+          color: textPrimary,
+          fontFamily: 'Poppins',
+        ),
+        contentTextStyle: const TextStyle(
+          fontSize: 13.5,
+          color: textSecondary,
+          height: 1.45,
+          fontFamily: 'Poppins',
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
@@ -118,8 +183,8 @@ class AppTheme {
           borderSide: const BorderSide(color: error, width: 1.5),
         ),
         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        hintStyle: const TextStyle(color: textLight, fontSize: 14),
-        labelStyle: const TextStyle(color: textSecondary, fontSize: 14),
+        hintStyle: const TextStyle(color: textLight, fontSize: 13),
+        labelStyle: const TextStyle(color: textSecondary, fontSize: 13),
       ),
       cardTheme: CardThemeData(
         color: surface,

@@ -87,7 +87,14 @@ class FashionApp extends StatelessWidget {
             ),
           );
         };
-        return child ?? const SizedBox.shrink();
+        // Normalize text scaling across the entire app for clean, medium proportions
+        final mq = MediaQuery.of(context);
+        final normalizedScale =
+            mq.textScaler.scale(1.0).clamp(0.95, 1.02).toDouble();
+        return MediaQuery(
+          data: mq.copyWith(textScaler: TextScaler.linear(normalizedScale)),
+          child: child ?? const SizedBox.shrink(),
+        );
       },
     );
   }

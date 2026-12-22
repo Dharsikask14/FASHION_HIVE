@@ -1,12 +1,17 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
+import 'package:share_plus/share_plus.dart';
 import '../models/models.dart';
 import '../data/app_state.dart';
 import '../widgets/product_card.dart';
 import '../widgets/shop_logo.dart';
+import '../widgets/trusted_product_badge.dart';
 import '../theme/app_theme.dart';
-import 'checkout_screen.dart';
-import 'cart_screen.dart';
-import 'package:share_plus/share_plus.dart';
 
 class ProductDetailScreen extends StatefulWidget {
   final Product product;
@@ -26,188 +31,570 @@ class _ProductDetailScreenState extends State<ProductDetailScreen>
     with SingleTickerProviderStateMixin {
   String? _selectedSize;
   String? _selectedColor;
-  int _quantity = 1;
   late TabController _tabController;
-  int _selectedImageIndex = 0; // for image gallery
-  late PageController _imagePageController;
+  int _selectedImageIndex = 1; // Center thumbnail active by default
+  double _turnProgress = 0.0; // -1.0 (left) .. 0.0 (center) .. +1.0 (right)
 
   // ── User Reviews ─────────────────────────────────────────────────────────
   final List<Review> _userReviews = [];
   int _userRating = 0;
   final TextEditingController _reviewController = TextEditingController();
   bool _submittingReview = false;
+  bool _isSharing = false;
 
-  List<String> get _allImages {
-    final product = widget.product;
-    return [product.imageUrl, ...product.additionalImages];
+  Product get _liveProduct => widget.appState.products.firstWhere(
+        (p) => p.id == widget.product.id,
+        orElse: () => widget.product,
+      );
+
+  List<String> _displaySizes(Product product) => Product.sanitizeSizes(
+        product.sizes,
+        category: product.category,
+        name: product.name,
+        tags: product.tags,
+      );
+
+  List<({String url, double zoom, Alignment alignment})> get _galleryViews {
+    final product = _liveProduct;
+    final primary = product.imageUrl;
+    final extra = product.additionalImages;
+    final views = <({String url, double zoom, Alignment alignment})>[
+      (
+        url: extra.isNotEmpty ? extra[0] : primary,
+        zoom: 1.0,
+        alignment: Alignment.topCenter,
+      ),
+      (
+        url: primary,
+        zoom: 1.0,
+        alignment: Alignment.topCenter,
+      ),
+      (
+        url: extra.length > 1 ? extra[1] : primary,
+        zoom: 1.0,
+        alignment: Alignment.topCenter,
+      ),
+    ];
+    for (var i = 2; i < extra.length && views.length < 4; i++) {
+      views.add((
+        url: extra[i],
+        zoom: 1.0,
+        alignment: Alignment.topCenter,
+      ));
+    }
+    return views;
   }
 
   @override
   void initState() {
     super.initState();
-    _imagePageController = PageController();
     _tabController = TabController(length: 3, vsync: this);
-    if (widget.product.sizes.isNotEmpty) {
-      _selectedSize = widget.product.sizes[0];
+    final initialSizes = _displaySizes(_liveProduct);
+    final savedWishSize = widget.appState.wishlistSizeFor(_liveProduct.id);
+    if (savedWishSize != null && initialSizes.contains(savedWishSize)) {
+      _selectedSize = savedWishSize;
+    } else if (initialSizes.isNotEmpty) {
+      _selectedSize = initialSizes[0];
     }
-    if (widget.product.colors.isNotEmpty) {
-      _selectedColor = widget.product.colors[0];
+    if (_liveProduct.colors.isNotEmpty) {
+      _selectedColor = _liveProduct.colors[0];
     }
   }
 
   @override
   void dispose() {
-    _imagePageController.dispose();
     _tabController.dispose();
     _reviewController.dispose();
     super.dispose();
   }
 
-  // ── Image Gallery ─────────────────────────────────────────────────────────
-  Widget _buildImageGallery(product) {
-    final images = _allImages;
+  void _selectGalleryIndex(int index) {
+    final maxIdx = _galleryViews.length - 1;
+    final clamped = index.clamp(0, maxIdx);
+    setState(() {
+      _selectedImageIndex = clamped;
+      _turnProgress = switch (clamped) {
+        0 => -0.78,
+        1 => 0.0,
+        _ => 0.78,
+      };
+    });
+  }
+
+  void _updateTurnProgress(double deltaProgress) {
+    final maxIdx = _galleryViews.length - 1;
+    final next = (_turnProgress + deltaProgress).clamp(-1.0, 1.0);
+    final nextIdx =
+        next < -0.35 ? 0 : (next > 0.35 ? maxIdx.clamp(0, 2) : 1);
+    setState(() {
+      _turnProgress = next;
+      _selectedImageIndex = nextIdx;
+    });
+  }
+
+  // ── 3D Carousel & Complete Theme Circle Podium ─────────────────────────────
+  Widget _buildImageGallery(Product product) {
+    final views = _galleryViews;
+    const themeColor = AppTheme.primary;
+
+    // Order cards so backside cards (rel != 0) paint BEFORE front card (rel == 0).
+    final cardOrder = List<int>.generate(views.length, (i) => i)
+      ..sort((a, b) {
+        final aFront = a == _selectedImageIndex ? 1 : 0;
+        final bFront = b == _selectedImageIndex ? 1 : 0;
+        return aFront.compareTo(bFront);
+      });
+
     return Container(
-      color: const Color(0xFFF3F4F6),
-      child: Column(
-        children: [
-          // Main swipeable image
-          Expanded(
-            child: PageView.builder(
-              controller: _imagePageController,
-              itemCount: images.length,
-              onPageChanged: (i) => setState(() => _selectedImageIndex = i),
-              itemBuilder: (_, i) => _SmartImage(imageUrl: images[i]),
-            ),
-          ),
-          // Thumbnail strip
-          if (images.length > 1)
-            Container(
-              height: 72,
-              color: Colors.white,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: images.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 8),
-                itemBuilder: (_, i) {
-                  final selected = i == _selectedImageIndex;
-                  return GestureDetector(
-                    onTap: () {
-                      _imagePageController.animateToPage(
-                        i,
-                        duration: const Duration(milliseconds: 250),
-                        curve: Curves.easeInOut,
-                      );
-                      setState(() => _selectedImageIndex = i);
-                    },
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 200),
-                      width: 56,
-                      height: 56,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: selected ? AppTheme.primary : AppTheme.divider,
-                          width: selected ? 2.5 : 1,
+      color: const Color(0xFFFAF8F5),
+      child: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            const SizedBox(height: 52),
+            // Stacked front/back carousel standing atop the complete theme circle
+            Expanded(
+              child: GestureDetector(
+                onHorizontalDragEnd: (details) {
+                  final n = views.length;
+                  final vx = details.primaryVelocity ?? 0;
+                  if (vx < -180) {
+                    _selectGalleryIndex((_selectedImageIndex + 1) % n);
+                  } else if (vx > 180) {
+                    _selectGalleryIndex((_selectedImageIndex + n - 1) % n);
+                  }
+                },
+                onHorizontalDragUpdate: (details) {
+                  _updateTurnProgress(details.delta.dx / 150);
+                },
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final w = constraints.maxWidth;
+                    final h = constraints.maxHeight;
+                    final maxCardH = (h - 28).clamp(160.0, 296.0);
+                    final cardW = (maxCardH * 0.75).clamp(140.0, w * 0.56);
+                    final cardH = cardW / 0.75;
+                    final centerLeft = (w - cardW) / 2;
+
+                    return Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        // Complete closed 360° perspective circle platform at the base
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          height: 86,
+                          child: _CompleteCircleTurntable(
+                            progress: _turnProgress,
+                            themeColor: themeColor,
+                            onProgressChanged: (val) {
+                              final nextIdx =
+                                  val < -0.35 ? 0 : (val > 0.35 ? 2 : 1);
+                              setState(() {
+                                _turnProgress = val.clamp(-1.0, 1.0);
+                                _selectedImageIndex = nextIdx;
+                              });
+                            },
+                          ),
                         ),
-                      ),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(8),
-                        child: _SmartImage(imageUrl: images[i]),
+                        // Backside and Front cards inside the carousel
+                        ...cardOrder.map((i) {
+                          final n = views.length;
+                          int rel = i - _selectedImageIndex;
+                          final half = n ~/ 2;
+                          if (rel > half) rel -= n;
+                          if (rel < -half) rel += n;
+                          final isFront = rel == 0;
+                          final isFarBack = rel.abs() >= 2;
+                          final cardView = views[i];
+                          final shiftX = isFarBack ? 0.0 : rel * (w * 0.24);
+                          final leftPos = centerLeft + shiftX;
+
+                          return AnimatedPositioned(
+                            key: ValueKey('carousel_card_$i'),
+                            duration: const Duration(milliseconds: 360),
+                            curve: Curves.easeOutCubic,
+                            left: leftPos,
+                            top: isFront ? 4 : 18,
+                            width: cardW,
+                            height: cardH,
+                            child: IgnorePointer(
+                              ignoring: isFarBack,
+                              child: GestureDetector(
+                                onTap: () => _selectGalleryIndex(i),
+                                child: AnimatedScale(
+                                  duration: const Duration(milliseconds: 360),
+                                  curve: Curves.easeOutCubic,
+                                  scale: isFront
+                                      ? 1.0
+                                      : (isFarBack ? 0.68 : 0.78),
+                                  child: AnimatedOpacity(
+                                    duration:
+                                        const Duration(milliseconds: 280),
+                                    opacity: isFront
+                                        ? 1.0
+                                        : (isFarBack ? 0.0 : 0.90),
+                                    child: Transform(
+                                      alignment: Alignment.center,
+                                      transform: Matrix4.identity()
+                                        ..setEntry(3, 2, 0.0012)
+                                        ..rotateY(isFront
+                                            ? _turnProgress * 0.28
+                                            : rel.clamp(-1, 1) * 0.16),
+                                      child: Container(
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFF3EFEA),
+                                        borderRadius: BorderRadius.circular(18),
+                                        boxShadow: [
+                                          BoxShadow(
+                                            color: Colors.black.withValues(
+                                                alpha: isFront ? 0.14 : 0.07),
+                                            blurRadius: isFront ? 18 : 10,
+                                            offset: const Offset(0, 6),
+                                          ),
+                                        ],
+                                      ),
+                                      foregroundDecoration: BoxDecoration(
+                                        borderRadius: BorderRadius.circular(18),
+                                        border: Border.all(
+                                          color: isFront
+                                              ? themeColor.withValues(alpha: 0.28)
+                                              : Colors.white.withValues(alpha: 0.55),
+                                          width: isFront ? 1.2 : 1.0,
+                                        ),
+                                      ),
+                                      child: ClipRRect(
+                                        borderRadius: BorderRadius.circular(18),
+                                        child: isFront
+                                            ? InteractiveViewer(
+                                                minScale: 1.0,
+                                                maxScale: 3.0,
+                                                child: SizedBox.expand(
+                                                  child: ProductImage(
+                                                    imageUrl: cardView.url,
+                                                    fit: BoxFit.cover,
+                                                    alignment:
+                                                        cardView.alignment,
+                                                  ),
+                                                ),
+                                              )
+                                            : ImageFiltered(
+                                                imageFilter: ui.ImageFilter.blur(
+                                                  sigmaX: 2.8,
+                                                  sigmaY: 2.8,
+                                                ),
+                                                child: SizedBox.expand(
+                                                  child: ProductImage(
+                                                    imageUrl: cardView.url,
+                                                    fit: BoxFit.cover,
+                                                    alignment:
+                                                        cardView.alignment,
+                                                  ),
+                                                ),
+                                              ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            ),
+                          );
+                        }),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ),
+            // Rounded Thumbnail Strip (supports 2–4 images without overflow)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 14),
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: List.generate(views.length, (i) {
+                  final v = views[i];
+                  final selected = i == _selectedImageIndex;
+                  return Padding(
+                    padding:
+                        EdgeInsets.only(right: i == views.length - 1 ? 0 : 12),
+                    child: GestureDetector(
+                      onTap: () => _selectGalleryIndex(i),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 220),
+                        width: 54,
+                        height: 72,
+                        decoration: BoxDecoration(
+                          color: selected
+                              ? AppTheme.primaryLight
+                              : AppTheme.surface,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: selected
+                                ? themeColor
+                                : AppTheme.divider.withValues(alpha: 0.8),
+                            width: selected ? 2.0 : 1,
+                          ),
+                          boxShadow: selected
+                              ? [
+                                  BoxShadow(
+                                    color: themeColor.withValues(alpha: 0.2),
+                                    blurRadius: 8,
+                                    offset: const Offset(0, 3),
+                                  ),
+                                ]
+                              : null,
+                        ),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(12),
+                          child: ProductImage(
+                            imageUrl: v.url,
+                            fit: BoxFit.cover,
+                            alignment: v.alignment,
+                          ),
+                        ),
                       ),
                     ),
                   );
-                },
+                }),
+                ),
               ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  bool _validateSelection() {
-    if (_selectedSize == null || _selectedColor == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: const Text('Please select size and color'),
-          backgroundColor: Colors.red.shade700,
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-          margin: const EdgeInsets.all(16),
-        ),
-      );
-      return false;
-    }
-    return true;
-  }
-
-  void _addToCart() {
-    if (!_validateSelection()) return;
-    for (int i = 0; i < _quantity; i++) {
-      widget.appState.addToCart(widget.product, _selectedSize!, _selectedColor!);
-    }
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Row(
-          children: [
-            const Icon(Icons.check_circle_rounded, color: Colors.white, size: 18),
-            const SizedBox(width: 10),
-            const Expanded(child: Text('Added to cart!')),
-            TextButton(
-              onPressed: () {
-                ScaffoldMessenger.of(context).hideCurrentSnackBar();
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => CartScreen(appState: widget.appState)),
-                );
-              },
-              child: const Text('VIEW', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
             ),
           ],
         ),
-        backgroundColor: AppTheme.success,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        margin: const EdgeInsets.all(16),
-        duration: const Duration(seconds: 3),
       ),
     );
   }
 
-  Future<void> _buyNow() async {
-    if (!_validateSelection()) return;
-    // Add to cart
-    for (int i = 0; i < _quantity; i++) {
-      widget.appState.addToCart(widget.product, _selectedSize!, _selectedColor!);
+  String _buildShareMessage(Product product) {
+    final priceLine = product.isOnSale
+        ? 'Price: ₹${product.price.toInt()} (MRP ₹${product.originalPrice!.toInt()} • ${product.discountPercentage.round()}% OFF)'
+        : 'Price: ₹${product.price.toInt()}';
+    final sizes = _displaySizes(product);
+    final parts = <String>[
+      '✨ ${product.name}',
+      '${product.brand} • ${product.category}',
+      priceLine,
+      if (product.colors.isNotEmpty) 'Colors: ${product.colors.join(', ')}',
+      if (sizes.isNotEmpty) 'Sizes: ${sizes.join(', ')}',
+      if (product.description.trim().isNotEmpty) '',
+      if (product.description.trim().isNotEmpty) product.description.trim(),
+      '',
+      'Shop at ${widget.appState.shopAboutInfo.shopName}',
+    ];
+    return parts.join('\n');
+  }
+
+  Future<XFile?> _prepareShareImage(Product product) async {
+    final raw = product.imageUrl.trim();
+    if (raw.isEmpty) return null;
+    try {
+      Uint8List? bytes;
+      var ext = 'jpg';
+      if (raw.startsWith('http://') || raw.startsWith('https://')) {
+        final resp = await http
+            .get(Uri.parse(raw))
+            .timeout(const Duration(seconds: 6));
+        if (resp.statusCode == 200 && resp.bodyBytes.isNotEmpty) {
+          bytes = resp.bodyBytes;
+          if (raw.toLowerCase().contains('.png')) ext = 'png';
+        }
+      } else if (raw.startsWith('assets/')) {
+        final data = await rootBundle.load(raw);
+        bytes = data.buffer.asUint8List();
+        if (raw.toLowerCase().endsWith('.png')) ext = 'png';
+      } else if (raw.startsWith('data:image/')) {
+        final commaIdx = raw.indexOf(',');
+        if (commaIdx != -1) {
+          if (raw.substring(0, commaIdx).contains('png')) ext = 'png';
+          bytes = base64Decode(raw.substring(commaIdx + 1));
+        }
+      } else if (!kIsWeb && File(raw).existsSync()) {
+        return XFile(raw);
+      }
+
+      if (bytes == null || bytes.isEmpty) return null;
+      final mime = ext == 'png' ? 'image/png' : 'image/jpeg';
+      if (kIsWeb) {
+        return XFile.fromData(
+          bytes,
+          mimeType: mime,
+          name: 'siva_silks_product.$ext',
+        );
+      }
+      final safeId = product.id.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+      final tempFile = File(
+        '${Directory.systemTemp.path}${Platform.pathSeparator}siva_silks_$safeId.$ext',
+      );
+      await tempFile.writeAsBytes(bytes, flush: true);
+      return XFile(tempFile.path, mimeType: mime);
+    } catch (e) {
+      debugPrint('Share image prep skipped: $e');
+      return null;
     }
-    if (!mounted) return;
-    // Navigate directly to checkout — no login required here
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => CheckoutScreen(appState: widget.appState),
+  }
+
+  Future<void> _shareProduct(BuildContext originCtx, Product product) async {
+    if (_isSharing) return;
+    setState(() => _isSharing = true);
+
+    Rect? originRect;
+    final renderBox = originCtx.findRenderObject() as RenderBox?;
+    if (renderBox != null && renderBox.hasSize) {
+      final offset = renderBox.localToGlobal(Offset.zero);
+      originRect = offset & renderBox.size;
+    }
+
+    final text = _buildShareMessage(product);
+    try {
+      final imageFile = await _prepareShareImage(product);
+      ShareResult result;
+      if (imageFile != null) {
+        try {
+          result = await SharePlus.instance.share(
+            ShareParams(
+              files: [imageFile],
+              text: text,
+              subject: '${product.name} — Siva Silks',
+              sharePositionOrigin: originRect,
+            ),
+          );
+        } catch (e) {
+          debugPrint('Share with image fallback to text: $e');
+          result = await SharePlus.instance.share(
+            ShareParams(
+              text: text,
+              subject: '${product.name} — Siva Silks',
+              sharePositionOrigin: originRect,
+            ),
+          );
+        }
+      } else {
+        result = await SharePlus.instance.share(
+          ShareParams(
+            text: text,
+            subject: '${product.name} — Siva Silks',
+            sharePositionOrigin: originRect,
+          ),
+        );
+      }
+
+      if (mounted && result.status == ShareResultStatus.unavailable) {
+        await Clipboard.setData(ClipboardData(text: text));
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Product details copied to clipboard to share!'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } catch (e) {
+      debugPrint('Share failed: $e');
+      await Clipboard.setData(ClipboardData(text: text));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Product details copied to clipboard!'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSharing = false);
+    }
+  }
+
+  void _showSizeGuide(Product product) {
+    final isFootwear = product.category == 'Footwear';
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: Text(
+          isFootwear ? 'Indian Footwear Size Guide' : 'Size Guide',
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+        ),
+        content: SingleChildScrollView(
+          child: Text(
+            isFootwear
+                ? 'All footwear sizes in Siva Silks use standard Indian (IND) sizing:\n\n'
+                    '• Kids: IND 8C (15 cm) to IND 5 (23.5 cm)\n'
+                    '• Women: IND 3 (22 cm) to IND 9 (27 cm)\n'
+                    '• Men: IND 5 (24 cm) to IND 11 (29 cm)'
+                : 'Select your regular Indian boutique fit.\n\n'
+                    '• Sarees & Blouses: XS to XXL boutique blouse sizing (with 5.5m saree drape)\n'
+                    '• Apparel: XS to XXL standard boutique measurements',
+            style: const TextStyle(
+              fontSize: 13,
+              height: 1.5,
+              color: AppTheme.textSecondary,
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
+          ),
+        ],
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final product = widget.product;
-    final isWishlisted = widget.appState.isWishlisted(product.id);
+    return AnimatedBuilder(
+      animation: widget.appState,
+      builder: (context, _) {
+        final product = _liveProduct;
+        final isWishlisted = widget.appState.isWishlisted(product.id);
+        final displaySizes = _displaySizes(product);
+        if (displaySizes.isNotEmpty &&
+            (_selectedSize == null || !displaySizes.contains(_selectedSize))) {
+          _selectedSize = displaySizes.first;
+        }
+        if (product.colors.isNotEmpty &&
+            (_selectedColor == null ||
+                !product.colors.contains(_selectedColor))) {
+          _selectedColor = product.colors.first;
+        }
 
-    return Scaffold(
-      backgroundColor: AppTheme.background,
-      body: CustomScrollView(
+        return Scaffold(
+          backgroundColor: AppTheme.background,
+          body: CustomScrollView(
         slivers: [
           SliverAppBar(
-            expandedHeight: 420,
+            expandedHeight: 490,
             pinned: true,
-            backgroundColor: AppTheme.surface,
+            centerTitle: true,
+            backgroundColor: const Color(0xFFFAF8F5),
+            elevation: 0,
+            title: const Text(
+              'Details',
+              style: TextStyle(
+                color: AppTheme.textPrimary,
+                fontSize: 17,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
             leading: Padding(
               padding: const EdgeInsets.all(8),
-              child: CircleAvatar(
-                backgroundColor: Colors.white,
-                radius: 20,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  shape: BoxShape.circle,
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.08),
+                      blurRadius: 8,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
+                ),
                 child: IconButton(
                   icon: const Icon(Icons.arrow_back_ios_new_rounded,
                       size: 16, color: AppTheme.textPrimary),
@@ -217,37 +604,93 @@ class _ProductDetailScreenState extends State<ProductDetailScreen>
             ),
             actions: [
               Padding(
-                padding: const EdgeInsets.all(8),
-                child: CircleAvatar(
-                  backgroundColor: Colors.white,
-                  radius: 20,
-                  child: IconButton(
-                    icon: Icon(
-                      isWishlisted
-                          ? Icons.favorite_rounded
-                          : Icons.favorite_outline_rounded,
-                      size: 18,
-                      color: isWishlisted
-                          ? AppTheme.secondary
-                          : AppTheme.textPrimary,
+                padding: const EdgeInsets.only(right: 8, top: 8, bottom: 8),
+                child: Builder(
+                  builder: (shareBtnCtx) => Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      shape: BoxShape.circle,
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.08),
+                          blurRadius: 8,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
                     ),
-                    onPressed: () {
-                      widget.appState.toggleWishlist(product.id);
-                      setState(() {});
-                    },
+                    child: IconButton(
+                      padding: EdgeInsets.zero,
+                      tooltip: 'Share product',
+                      icon: _isSharing
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: AppTheme.primaryDark,
+                              ),
+                            )
+                          : const Icon(
+                              Icons.share_outlined,
+                              size: 19,
+                              color: AppTheme.textPrimary,
+                            ),
+                      onPressed: _isSharing
+                          ? null
+                          : () => _shareProduct(shareBtnCtx, product),
+                    ),
                   ),
                 ),
               ),
               Padding(
-                padding: const EdgeInsets.all(8),
-                child: CircleAvatar(
-                  backgroundColor: Colors.white,
-                  radius: 20,
+                padding: const EdgeInsets.only(right: 12, top: 8, bottom: 8),
+                child: Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    shape: BoxShape.circle,
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.08),
+                        blurRadius: 8,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
+                  ),
                   child: IconButton(
-                    icon: const Icon(Icons.share_outlined,
-                        size: 16, color: AppTheme.textPrimary),
+                    padding: EdgeInsets.zero,
+                    icon: Icon(
+                      isWishlisted
+                          ? Icons.favorite_rounded
+                          : Icons.favorite_outline_rounded,
+                      size: 19,
+                      color: isWishlisted
+                          ? const Color(0xFFE53935)
+                          : AppTheme.textPrimary,
+                    ),
                     onPressed: () {
-                      Share.share('Check out this amazing ${product.name} at Siva Silks!\n\nPrice: ₹${product.price.toInt()}');
+                      final wasWishlisted = isWishlisted;
+                      widget.appState.toggleWishlist(
+                        product.id,
+                        selectedSize: _selectedSize,
+                      );
+                      setState(() {});
+                      ScaffoldMessenger.of(context)
+                        ..hideCurrentSnackBar()
+                        ..showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              wasWishlisted
+                                  ? 'Removed from Wishlist'
+                                  : 'Added to Wishlist',
+                            ),
+                            behavior: SnackBarBehavior.floating,
+                            duration: const Duration(seconds: 2),
+                          ),
+                        );
                     },
                   ),
                 ),
@@ -277,17 +720,32 @@ class _ProductDetailScreenState extends State<ProductDetailScreen>
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Row(
+                                mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  const ShopLogoImage(size: 22),
-                                  const SizedBox(width: 6),
                                   Text(
                                     product.brand.toUpperCase(),
                                     style: const TextStyle(
-                                      fontSize: 11,
+                                      fontSize: 11.5,
                                       color: AppTheme.secondary,
-                                      fontWeight: FontWeight.w700,
+                                      fontWeight: FontWeight.w800,
                                       letterSpacing: 2,
                                     ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Container(
+                                    width: 26,
+                                    height: 26,
+                                    padding: const EdgeInsets.all(3),
+                                    decoration: BoxDecoration(
+                                      color: AppTheme.primaryDark,
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: AppTheme.secondary
+                                            .withValues(alpha: 0.7),
+                                        width: 1,
+                                      ),
+                                    ),
+                                    child: const ShopLogoImage(size: 18),
                                   ),
                                 ],
                               ),
@@ -307,15 +765,25 @@ class _ProductDetailScreenState extends State<ProductDetailScreen>
                         Column(
                           crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
-                            Text(
-                              '₹${product.price.toInt()}',
-                              style: const TextStyle(
-                                fontSize: 24,
-                                fontWeight: FontWeight.w800,
-                                color: AppTheme.textPrimary,
-                              ),
+                            Wrap(
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              alignment: WrapAlignment.end,
+                              spacing: 6,
+                              runSpacing: 4,
+                              children: [
+                                if (product.isTrusted)
+                                  const TrustedProductBadge(),
+                                Text(
+                                  '₹${product.price.toInt()}',
+                                  style: const TextStyle(
+                                    fontSize: 24,
+                                    fontWeight: FontWeight.w800,
+                                    color: AppTheme.textPrimary,
+                                  ),
+                                ),
+                              ],
                             ),
-                            if (product.isOnSale)
+                            if (product.isOnSale) ...[
                               Text(
                                 '₹${product.originalPrice!.toInt()}',
                                 style: const TextStyle(
@@ -324,6 +792,24 @@ class _ProductDetailScreenState extends State<ProductDetailScreen>
                                   decoration: TextDecoration.lineThrough,
                                 ),
                               ),
+                              const SizedBox(height: 4),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 7, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: AppTheme.success,
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  '${product.discountPercentage.round()}% OFF',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       ],
@@ -354,6 +840,40 @@ class _ProductDetailScreenState extends State<ProductDetailScreen>
                         ),
                       ],
                     ),
+
+                    if (product.stock <= 0) ...[
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 7),
+                        decoration: BoxDecoration(
+                          color: AppTheme.error.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: AppTheme.error.withValues(alpha: 0.35),
+                          ),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.block_rounded,
+                              size: 16,
+                              color: AppTheme.error,
+                            ),
+                            SizedBox(width: 6),
+                            Text(
+                              'Currently Out of Stock',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w800,
+                                color: AppTheme.error,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
 
                     const SizedBox(height: 24),
                     const Divider(color: AppTheme.divider),
@@ -422,15 +942,17 @@ class _ProductDetailScreenState extends State<ProductDetailScreen>
                     ],
 
                     // Size selection
-                    if (product.sizes.isNotEmpty) ...[
+                    if (displaySizes.isNotEmpty) ...[
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           Row(
                             children: [
-                              const Text(
-                                'Size: ',
-                                style: TextStyle(
+                              Text(
+                                product.category == 'Footwear'
+                                    ? 'Indian Size: '
+                                    : 'Size: ',
+                                style: const TextStyle(
                                   fontSize: 14,
                                   fontWeight: FontWeight.w600,
                                   color: AppTheme.textPrimary,
@@ -446,10 +968,14 @@ class _ProductDetailScreenState extends State<ProductDetailScreen>
                             ],
                           ),
                           TextButton.icon(
-                            onPressed: () {},
+                            onPressed: () => _showSizeGuide(product),
                             icon: const Icon(Icons.straighten_rounded,
                                 size: 14),
-                            label: const Text('Size Guide'),
+                            label: Text(
+                              product.category == 'Footwear'
+                                  ? 'Indian Size Guide'
+                                  : 'Size Guide',
+                            ),
                             style: TextButton.styleFrom(
                               foregroundColor: AppTheme.secondary,
                               textStyle: const TextStyle(
@@ -467,11 +993,16 @@ class _ProductDetailScreenState extends State<ProductDetailScreen>
                       Wrap(
                         spacing: 8,
                         runSpacing: 8,
-                        children: product.sizes.map((size) {
+                        children: displaySizes.map((size) {
                           final selected = _selectedSize == size;
                           return GestureDetector(
-                            onTap: () =>
-                                setState(() => _selectedSize = size),
+                            onTap: () {
+                              setState(() => _selectedSize = size);
+                              if (isWishlisted) {
+                                widget.appState
+                                    .updateWishlistSize(product.id, size);
+                              }
+                            },
                             child: AnimatedContainer(
                               duration: const Duration(milliseconds: 150),
                               width: size.length > 4 ? null : 56,
@@ -507,61 +1038,6 @@ class _ProductDetailScreenState extends State<ProductDetailScreen>
                       const SizedBox(height: 24),
                     ],
 
-                    // Quantity
-                    Row(
-                      children: [
-                        const Text(
-                          'Quantity:',
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        const Spacer(),
-                        Container(
-                          decoration: BoxDecoration(
-                            border: Border.all(color: AppTheme.divider),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Row(
-                            children: [
-                              IconButton(
-                                icon: const Icon(Icons.remove, size: 18),
-                                onPressed: () {
-                                  if (_quantity > 1) {
-                                    setState(() => _quantity--);
-                                  }
-                                },
-                                color: AppTheme.textSecondary,
-                                padding: const EdgeInsets.all(8),
-                                constraints: const BoxConstraints(),
-                              ),
-                              Padding(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 12),
-                                child: Text(
-                                  '$_quantity',
-                                  style: const TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                              IconButton(
-                                icon: const Icon(Icons.add, size: 18),
-                                onPressed: () => setState(() => _quantity++),
-                                color: AppTheme.textSecondary,
-                                padding: const EdgeInsets.all(8),
-                                constraints: const BoxConstraints(),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-
-                    const SizedBox(height: 24),
-
                     // Tabs
                     TabBar(
                       controller: _tabController,
@@ -569,14 +1045,30 @@ class _ProductDetailScreenState extends State<ProductDetailScreen>
                       unselectedLabelColor: AppTheme.textSecondary,
                       indicatorColor: AppTheme.secondary,
                       indicatorSize: TabBarIndicatorSize.label,
+                      labelPadding: const EdgeInsets.symmetric(horizontal: 6),
                       labelStyle: const TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
                       ),
                       tabs: const [
-                        Tab(text: 'Description'),
-                        Tab(text: 'Details'),
-                        Tab(text: 'Reviews'),
+                        Tab(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text('Description', maxLines: 1, softWrap: false),
+                          ),
+                        ),
+                        Tab(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text('Details', maxLines: 1, softWrap: false),
+                          ),
+                        ),
+                        Tab(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text('Reviews', maxLines: 1, softWrap: false),
+                          ),
+                        ),
                       ],
                     ),
 
@@ -617,7 +1109,11 @@ class _ProductDetailScreenState extends State<ProductDetailScreen>
                                 _detailRow('Category', product.category),
                                 _detailRow('Brand', product.brand),
                                 _detailRow(
-                                    'In Stock', '${product.stock} units'),
+                                  'Availability',
+                                  product.stock > 0
+                                      ? 'In Stock'
+                                      : 'Out of Stock',
+                                ),
                                 _detailRow('SKU', product.id.toUpperCase()),
                               ],
                             ),
@@ -707,60 +1203,31 @@ class _ProductDetailScreenState extends State<ProductDetailScreen>
           ),
         ],
       ),
-      bottomNavigationBar: Container(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-        decoration: const BoxDecoration(
-          color: AppTheme.surface,
-          border: Border(top: BorderSide(color: AppTheme.divider)),
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 52,
-              height: 52,
-              decoration: BoxDecoration(
-                border: Border.all(color: AppTheme.divider),
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: IconButton(
-                icon: const Icon(Icons.shopping_cart_outlined),
-                onPressed: _addToCart,
-                color: AppTheme.textPrimary,
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: ElevatedButton(
-                onPressed: _buyNow,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppTheme.primary,
-                  minimumSize: const Size.fromHeight(52),
-                ),
-                child: const Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(Icons.flash_on_rounded, size: 18),
-                    SizedBox(width: 6),
-                    Text('Buy Now'),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
+    );
+      },
     );
   }
 
   Widget _buildRecommended() {
-    final recommended = widget.appState.products
-        .where((p) =>
-            p.id != widget.product.id &&
-            (p.category == widget.product.category ||
-                p.tags.any((t) => widget.product.tags.contains(t))))
-        .take(6)
+    final others = widget.appState.products
+        .where((p) => p.id != widget.product.id)
         .toList();
-    if (recommended.isEmpty) return const SizedBox.shrink();
+    final sameCatFeatured = others
+        .where((p) => p.isFeatured && p.category == widget.product.category);
+    final otherFeatured = others
+        .where((p) => p.isFeatured && p.category != widget.product.category);
+    final fallbackOthers = others.where((p) => !p.isFeatured);
+
+    final seenIds = <String>{};
+    final featuredList = <Product>[];
+    for (final p in [...sameCatFeatured, ...otherFeatured, ...fallbackOthers]) {
+      if (seenIds.add(p.id)) {
+        featuredList.add(p);
+        if (featuredList.length >= 10) break;
+      }
+    }
+
+    if (featuredList.isEmpty) return const SizedBox.shrink();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -769,9 +1236,9 @@ class _ProductDetailScreenState extends State<ProductDetailScreen>
           child: Row(
             children: [
               Text(
-                'You May Also Like',
+                'Featured Products',
                 style: TextStyle(
-                  fontSize: 16,
+                  fontSize: 15,
                   fontWeight: FontWeight.w800,
                   color: AppTheme.textPrimary,
                 ),
@@ -782,23 +1249,23 @@ class _ProductDetailScreenState extends State<ProductDetailScreen>
           ),
         ),
         SizedBox(
-          height: 240,
+          height: 274,
           child: ListView.builder(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 12),
-            itemCount: recommended.length,
+            itemCount: featuredList.length,
             itemBuilder: (_, i) => SizedBox(
-              width: 150,
+              width: 155,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 4),
                 child: ProductCard(
-                  product: recommended[i],
+                  product: featuredList[i],
                   appState: widget.appState,
-                  onTap: () => Navigator.pushReplacement(
+                  onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(
                       builder: (_) => ProductDetailScreen(
-                        product: recommended[i],
+                        product: featuredList[i],
                         appState: widget.appState,
                       ),
                     ),
@@ -1098,28 +1565,85 @@ class _RatingBar extends StatelessWidget {
   }
 }
 
-// ── Smart image: asset or network ────────────────────────────────────────────
-class _SmartImage extends StatelessWidget {
-  final String imageUrl;
-  const _SmartImage({required this.imageUrl});
+// ── Complete Closed Circle Turntable Platform (App Theme Color) ──────────────
+
+class _CompleteCircleTurntable extends StatelessWidget {
+  final double progress; // -1.0 .. 1.0
+  final Color themeColor;
+  final ValueChanged<double> onProgressChanged;
+
+  const _CompleteCircleTurntable({
+    required this.progress,
+    required this.themeColor,
+    required this.onProgressChanged,
+  });
+
+  double _progressFromLocalX(double localX, double width) {
+    const horizontalMargin = 24.0;
+    final usable = (width - horizontalMargin * 2).clamp(1.0, width);
+    final t = ((localX - horizontalMargin) / usable).clamp(0.0, 1.0);
+    return t * 2.0 - 1.0;
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (imageUrl.startsWith('assets/')) {
-      return Image.asset(imageUrl, fit: BoxFit.cover, width: double.infinity,
-          errorBuilder: (_, __, ___) => const _ImgError());
-    }
-    return Image.network(imageUrl, fit: BoxFit.cover, width: double.infinity,
-        loadingBuilder: (_, child, p) => p == null ? child
-            : const Center(child: CircularProgressIndicator(strokeWidth: 1.5)),
-        errorBuilder: (_, __, ___) => const _ImgError());
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final w = constraints.maxWidth;
+        const h = 86.0;
+
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: (d) =>
+              onProgressChanged(_progressFromLocalX(d.localPosition.dx, w)),
+          onHorizontalDragUpdate: (d) =>
+              onProgressChanged(_progressFromLocalX(d.localPosition.dx, w)),
+          child: SizedBox(
+            height: h,
+            width: w,
+            child: CustomPaint(
+              painter: _FullCirclePodiumPainter(themeColor: themeColor),
+            ),
+          ),
+        );
+      },
+    );
   }
 }
 
-class _ImgError extends StatelessWidget {
-  const _ImgError();
+class _FullCirclePodiumPainter extends CustomPainter {
+  final Color themeColor;
+  const _FullCirclePodiumPainter({required this.themeColor});
+
   @override
-  Widget build(BuildContext context) => Container(
-    color: AppTheme.surfaceVariant,
-    child: const Center(child: Icon(Icons.broken_image_outlined, size: 40, color: AppTheme.textLight)),
-  );
+  void paint(Canvas canvas, Size size) {
+    const margin = 24.0;
+    final rect = Rect.fromCenter(
+      center: Offset(size.width / 2, 42),
+      width: size.width - margin * 2,
+      height: 64,
+    );
+
+    // Subtle translucent podium tint
+    final fillPaint = Paint()
+      ..style = PaintingStyle.fill
+      ..shader = RadialGradient(
+        colors: [
+          themeColor.withValues(alpha: 0.045),
+          themeColor.withValues(alpha: 0.008),
+        ],
+      ).createShader(rect);
+    canvas.drawOval(rect, fillPaint);
+
+    // Minimal, light 360-degree closed theme-colored circle stroke
+    final strokePaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.9
+      ..color = themeColor.withValues(alpha: 0.25);
+    canvas.drawOval(rect, strokePaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _FullCirclePodiumPainter oldDelegate) =>
+      oldDelegate.themeColor != themeColor;
 }

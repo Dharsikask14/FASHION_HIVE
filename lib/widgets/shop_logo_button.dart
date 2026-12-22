@@ -1,9 +1,13 @@
 import 'package:flutter/material.dart';
+import '../data/app_state.dart';
 import '../screens/shop_info_screen.dart';
 import 'shop_logo.dart';
 
 class ShopLogoButton extends StatefulWidget {
-  const ShopLogoButton({super.key});
+  final AppState? appState;
+
+  const ShopLogoButton({super.key, this.appState});
+
   @override
   State<ShopLogoButton> createState() => _ShopLogoButtonState();
 }
@@ -33,7 +37,7 @@ class _ShopLogoButtonState extends State<ShopLogoButton>
     Navigator.push(
       context,
       PageRouteBuilder(
-        pageBuilder: (_, anim, __) => const ShopInfoScreen(),
+        pageBuilder: (_, anim, __) => ShopInfoScreen(appState: widget.appState),
         transitionsBuilder: (_, anim, __, child) => FadeTransition(
           opacity: CurvedAnimation(parent: anim, curve: Curves.easeOut),
           child: child,

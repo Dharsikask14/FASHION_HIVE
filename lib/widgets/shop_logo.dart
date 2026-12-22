@@ -379,12 +379,14 @@ class ShopLogoImage extends StatefulWidget {
   final double size;
   final bool circular;
   final bool withBackground;
+  final bool showSnow;
 
   const ShopLogoImage({
     super.key,
     this.size = 48,
     this.circular = true,
     this.withBackground = true,
+    this.showSnow = true,
   });
 
   @override
@@ -418,8 +420,8 @@ class _ShopLogoImageState extends State<ShopLogoImage>
         final t = _ctrl.value * 2 * pi;
         // Gentle breath: 1.0 → 1.025 → 1.0
         final breath = 1.0 + sin(t * 0.5) * 0.025;
-        return SizedBox(
-          width:  widget.size,
+        final content = SizedBox(
+          width: widget.size,
           height: widget.size,
           child: Stack(
             alignment: Alignment.center,
@@ -429,17 +431,87 @@ class _ShopLogoImageState extends State<ShopLogoImage>
                 scale: breath,
                 child: Image.memory(
                   _logoBytes,
-                  width:  widget.size,
+                  width: widget.size,
                   height: widget.size,
                   fit: BoxFit.contain,
                   gaplessPlayback: true,
                 ),
               ),
-
+              if (widget.showSnow)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: CustomPaint(
+                      painter: _ChristmasSnowPainter(progress: _ctrl.value),
+                    ),
+                  ),
+                ),
             ],
           ),
         );
+
+        return widget.circular
+            ? ClipOval(child: content)
+            : ClipRRect(
+                borderRadius: BorderRadius.circular(widget.size * 0.2),
+                child: content,
+              );
       },
     );
   }
+}
+
+class _ChristmasSnowPainter extends CustomPainter {
+  final double progress;
+
+  const _ChristmasSnowPainter({required this.progress});
+
+  static const List<({double x, double phase, double radius, double sway, bool crystal})>
+      _flakes = [
+    (x: 0.16, phase: 0.05, radius: 0.042, sway: 0.04, crystal: true),
+    (x: 0.32, phase: 0.38, radius: 0.028, sway: 0.03, crystal: false),
+    (x: 0.48, phase: 0.72, radius: 0.038, sway: 0.05, crystal: true),
+    (x: 0.65, phase: 0.18, radius: 0.026, sway: 0.03, crystal: false),
+    (x: 0.82, phase: 0.54, radius: 0.042, sway: 0.04, crystal: true),
+    (x: 0.24, phase: 0.88, radius: 0.024, sway: 0.03, crystal: false),
+    (x: 0.56, phase: 0.45, radius: 0.030, sway: 0.04, crystal: false),
+    (x: 0.74, phase: 0.81, radius: 0.026, sway: 0.03, crystal: false),
+    (x: 0.40, phase: 0.12, radius: 0.024, sway: 0.03, crystal: false),
+    (x: 0.88, phase: 0.29, radius: 0.032, sway: 0.03, crystal: false),
+  ];
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.shortestSide;
+    if (s <= 0) return;
+
+    final dotPaint = Paint()..style = PaintingStyle.fill;
+    final armPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = (s * 0.018).clamp(0.6, 1.5);
+
+    for (final f in _flakes) {
+      final cycle = (progress + f.phase) % 1.0;
+      final y = (-0.1 + cycle * 1.2) * size.height;
+      final x = (f.x + sin((cycle * 2 * pi) + f.phase * 6.0) * f.sway) *
+          size.width;
+      final edgeAlpha = (sin(cycle * pi)).clamp(0.0, 1.0);
+      final r = (s * f.radius).clamp(0.8, 2.8);
+
+      dotPaint.color = Colors.white.withValues(alpha: 0.88 * edgeAlpha);
+      canvas.drawCircle(Offset(x, y), r, dotPaint);
+
+      if (f.crystal && s >= 28) {
+        armPaint.color = const Color(0xFFE3F2FD)
+            .withValues(alpha: 0.85 * edgeAlpha);
+        final arm = r * 1.9;
+        canvas.drawLine(Offset(x - arm, y), Offset(x + arm, y), armPaint);
+        canvas.drawLine(Offset(x, y - arm), Offset(x, y + arm), armPaint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _ChristmasSnowPainter oldDelegate) =>
+      oldDelegate.progress != progress;
 }

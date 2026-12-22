@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 import '../data/app_state.dart';
 import '../theme/app_theme.dart';
 import '../widgets/shop_logo.dart';
-import '../services/auth_service.dart';
 import 'home_screen.dart';
+import 'admin/admin_shell_screen.dart';
 // ── Login Screen ──────────────────────────────────────────────────────────────
 
 class LoginScreen extends StatefulWidget {
@@ -28,7 +28,6 @@ class _LoginScreenState extends State<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
   final _emailCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
-  final AuthService _authService = AuthService();
   bool _obscure = true;
   bool _loading = false;
   String? _errorMsg;
@@ -59,8 +58,18 @@ class _LoginScreenState extends State<LoginScreen> {
 
     if (err != null) {
       setState(() => _errorMsg = err);
+    } else if (widget.onSuccess != null) {
+      widget.onSuccess!.call();
+    } else if (widget.appState.isAdmin) {
+      if (!widget.isModal) {
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(
+            builder: (_) => AdminShellScreen(appState: widget.appState),
+          ),
+        );
+      }
     } else {
-      widget.onSuccess?.call();
       if (!widget.isModal) {
         Navigator.pushReplacement(
           context,
@@ -132,20 +141,26 @@ class _LoginScreenState extends State<LoginScreen> {
                             fontWeight: FontWeight.w600,
                             letterSpacing: 0.5)),
                     const SizedBox(height: 20),
-                    const Text('Welcome Back',
-                        style: TextStyle(
-                            fontSize: 24,
-                            fontWeight: FontWeight.w900,
-                            color: AppTheme.primaryDark,
-                            letterSpacing: 0.5)),
+                    const Text(
+                      'Welcome Back',
+                      style: TextStyle(
+                        fontSize: 24,
+                        fontWeight: FontWeight.w900,
+                        color: AppTheme.primaryDark,
+                        letterSpacing: 0.5,
+                      ),
+                    ),
                     const SizedBox(height: 4),
-                    const Text('Sign in to your account',
-                        style: TextStyle(
-                            fontSize: 13, color: AppTheme.textSecondary)),
+                    const Text(
+                      'Sign in to continue',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                          fontSize: 13, color: AppTheme.textSecondary),
+                    ),
                   ],
                 ),
               ),
-              const SizedBox(height: 36),
+              const SizedBox(height: 24),
               Form(
                 key: _formKey,
                 child: Column(
@@ -235,7 +250,8 @@ class _LoginScreenState extends State<LoginScreen> {
                                 height: 22,
                                 child: CircularProgressIndicator(
                                     color: Colors.white, strokeWidth: 2))
-                            : const Text('Login',
+                            : const Text(
+                                'Login',
                                 style: TextStyle(
                                     fontSize: 16,
                                     fontWeight: FontWeight.w800,
@@ -326,23 +342,9 @@ class _SignUpScreenState extends State<SignUpScreen> {
   final _formKey = GlobalKey<FormState>();
   final _nameCtrl = TextEditingController();
   final _emailCtrl = TextEditingController();
-  final _phoneCtrl = TextEditingController();
-  final _dobCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
-  final _confirmCtrl = TextEditingController();
-  
-  final _addrLine1Ctrl = TextEditingController();
-  final _addrLine2Ctrl = TextEditingController();
-  final _cityCtrl = TextEditingController();
-  final _districtCtrl = TextEditingController();
-  final _stateCtrl = TextEditingController();
-  final _pinCtrl = TextEditingController();
-  String _gender = 'Male';
-  
-  final AuthService _authService = AuthService();
 
   bool _obscurePass = true;
-  bool _obscureConfirm = true;
   bool _loading = false;
   String? _errorMsg;
 
@@ -350,16 +352,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
   void dispose() {
     _nameCtrl.dispose();
     _emailCtrl.dispose();
-    _phoneCtrl.dispose();
-    _dobCtrl.dispose();
     _passCtrl.dispose();
-    _confirmCtrl.dispose();
-    _addrLine1Ctrl.dispose();
-    _addrLine2Ctrl.dispose();
-    _cityCtrl.dispose();
-    _districtCtrl.dispose();
-    _stateCtrl.dispose();
-    _pinCtrl.dispose();
     super.dispose();
   }
 
@@ -374,18 +367,10 @@ class _SignUpScreenState extends State<SignUpScreen> {
     final err = await widget.appState.signUp(
       name: _nameCtrl.text,
       email: _emailCtrl.text,
-      phone: _phoneCtrl.text,
       password: _passCtrl.text,
-      dob: _dobCtrl.text,
-      gender: _gender,
-      addressLine1: _addrLine1Ctrl.text,
-      addressLine2: _addrLine2Ctrl.text,
-      city: _cityCtrl.text,
-      district: _districtCtrl.text,
-      state: _stateCtrl.text,
-      pincode: _pinCtrl.text,
     );
 
+    if (!mounted) return;
     setState(() => _loading = false);
 
     if (err != null) {
@@ -521,90 +506,12 @@ class _SignUpScreenState extends State<SignUpScreen> {
                       return null;
                     }),
                     const SizedBox(height: 14),
-                    _field(_phoneCtrl, 'Mobile Number', Icons.phone_outlined,
-                        TextInputType.phone, (v) {
-                      if (v == null || v.trim().isEmpty) {
-                        return 'Phone is required';
-                      }
-                      if (v.trim().replaceAll(RegExp(r'\D'), '').length < 10) {
-                        return 'Enter a valid 10-digit number';
-                      }
-                      return null;
-                    }),
-                    const SizedBox(height: 14),
-                    TextFormField(
-                      controller: _dobCtrl,
-                      readOnly: true,
-                      decoration: _inputDecor('Date of Birth', Icons.cake_outlined),
-                      validator: (v) => v == null || v.trim().isEmpty ? 'Required' : null,
-                      onTap: () async {
-                        final date = await showDatePicker(
-                          context: context,
-                          initialDate: DateTime.now().subtract(const Duration(days: 365 * 18)),
-                          firstDate: DateTime(1900),
-                          lastDate: DateTime.now(),
-                          builder: (context, child) {
-                            return Theme(
-                              data: Theme.of(context).copyWith(
-                                colorScheme: const ColorScheme.light(
-                                  primary: AppTheme.primary,
-                                  onPrimary: Colors.white,
-                                  onSurface: AppTheme.textPrimary,
-                                ),
-                              ),
-                              child: child!,
-                            );
-                          },
-                        );
-                        if (date != null) {
-                          setState(() {
-                            // Example format: 14/02/1998
-                            _dobCtrl.text = "${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}";
-                          });
-                        }
-                      },
-                    ),
-                    const SizedBox(height: 14),
-                    DropdownButtonFormField<String>(
-                      value: _gender,
-                      decoration: _inputDecor('Gender', Icons.person_search_outlined),
-                      items: ['Male', 'Female', 'Other']
-                          .map((g) => DropdownMenuItem(value: g, child: Text(g)))
-                          .toList(),
-                      onChanged: (v) => setState(() => _gender = v!),
-                    ),
-                    const SizedBox(height: 14),
-                    const Divider(color: AppTheme.divider),
-                    const SizedBox(height: 14),
-                    _field(_addrLine1Ctrl, 'Address Line 1', Icons.home_outlined,
-                        TextInputType.streetAddress, (v) => v == null || v.trim().isEmpty ? 'Required' : null),
-                    const SizedBox(height: 14),
-                    _field(_addrLine2Ctrl, 'Address Line 2 (Optional)', Icons.add_home_outlined,
-                        TextInputType.streetAddress, (v) => null),
-                    const SizedBox(height: 14),
-                    Row(
-                      children: [
-                        Expanded(child: _field(_cityCtrl, 'City', Icons.location_city_outlined, TextInputType.text, (v) => v == null || v.trim().isEmpty ? 'Required' : null)),
-                        const SizedBox(width: 14),
-                        Expanded(child: _field(_districtCtrl, 'District', Icons.map_outlined, TextInputType.text, (v) => v == null || v.trim().isEmpty ? 'Required' : null)),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    Row(
-                      children: [
-                        Expanded(child: _field(_stateCtrl, 'State', Icons.map_outlined, TextInputType.text, (v) => v == null || v.trim().isEmpty ? 'Required' : null)),
-                        const SizedBox(width: 14),
-                        Expanded(child: _field(_pinCtrl, 'Pincode', Icons.pin_drop_outlined, TextInputType.number, (v) => v == null || v.trim().isEmpty ? 'Required' : null)),
-                      ],
-                    ),
-
-                    const Divider(color: AppTheme.divider),
-                    const SizedBox(height: 14),
                     // Password
                     TextFormField(
                       controller: _passCtrl,
                       obscureText: _obscurePass,
-                      textInputAction: TextInputAction.next,
+                      textInputAction: TextInputAction.done,
+                      onFieldSubmitted: (_) => _submit(),
                       decoration:
                           _inputDecor('Password', Icons.lock_outline_rounded)
                               .copyWith(
@@ -625,37 +532,6 @@ class _SignUpScreenState extends State<SignUpScreen> {
                         }
                         if (v.length < 6) {
                           return 'At least 6 characters required';
-                        }
-                        return null;
-                      },
-                    ),
-                    const SizedBox(height: 14),
-                    // Confirm password
-                    TextFormField(
-                      controller: _confirmCtrl,
-                      obscureText: _obscureConfirm,
-                      textInputAction: TextInputAction.done,
-                      onFieldSubmitted: (_) => _submit(),
-                      decoration: _inputDecor(
-                              'Confirm Password', Icons.lock_reset_rounded)
-                          .copyWith(
-                        suffixIcon: IconButton(
-                          icon: Icon(
-                              _obscureConfirm
-                                  ? Icons.visibility_outlined
-                                  : Icons.visibility_off_outlined,
-                              color: AppTheme.textLight,
-                              size: 20),
-                          onPressed: () => setState(
-                              () => _obscureConfirm = !_obscureConfirm),
-                        ),
-                      ),
-                      validator: (v) {
-                        if (v == null || v.isEmpty) {
-                          return 'Please confirm your password';
-                        }
-                        if (v != _passCtrl.text) {
-                          return 'Passwords do not match';
                         }
                         return null;
                       },
@@ -755,12 +631,14 @@ class _SignUpScreenState extends State<SignUpScreen> {
 class AuthGateScreen extends StatefulWidget {
   final AppState appState;
   final VoidCallback? onLoginSuccess;
+  final VoidCallback? onBack;
   final bool isModal;
 
   const AuthGateScreen({
     super.key,
     required this.appState,
     this.onLoginSuccess,
+    this.onBack,
     this.isModal = false,
   });
 
@@ -773,25 +651,36 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (_showLogin) {
-      return LoginScreen(
-        appState: widget.appState,
-        isModal: true, // we set this to true so LoginScreen doesn't navigate on its own
-        onSuccess: () {
-          widget.onLoginSuccess?.call();
-          if (widget.isModal) Navigator.pop(context);
-        },
-        onGoSignUp: () => setState(() => _showLogin = false),
-      );
-    } else {
-      return SignUpScreen(
-        appState: widget.appState,
-        isModal: true, // we set to true to prevent its default pop
-        onSuccess: () =>
-            setState(() => _showLogin = true), // after signup → login
-        onGoLogin: () => setState(() => _showLogin = true),
-      );
-    }
+    final child = _showLogin
+        ? LoginScreen(
+            appState: widget.appState,
+            isModal: true, // we set this to true so LoginScreen doesn't navigate on its own
+            onSuccess: () {
+              widget.onLoginSuccess?.call();
+              if (widget.isModal) Navigator.pop(context);
+            },
+            onGoSignUp: () => setState(() => _showLogin = false),
+          )
+        : SignUpScreen(
+            appState: widget.appState,
+            isModal: true, // we set to true to prevent its default pop
+            onSuccess: () =>
+                setState(() => _showLogin = true), // after signup → login
+            onGoLogin: () => setState(() => _showLogin = true),
+          );
+
+    return PopScope(
+      canPop: widget.isModal && _showLogin,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (!_showLogin) {
+          setState(() => _showLogin = true);
+        } else if (widget.onBack != null) {
+          widget.onBack!();
+        }
+      },
+      child: child,
+    );
   }
 }
 

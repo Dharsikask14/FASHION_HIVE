@@ -1,13 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 import '../data/app_state.dart';
 import '../theme/app_theme.dart';
-import '../widgets/outfit_fab.dart';
 import 'home_screen.dart';
 import 'explore_screen.dart';
-import 'cart_screen.dart';
 import 'other_screens.dart' show WishlistScreen;
 import 'profile_screen.dart';
 import 'auth_screen.dart';
+import 'welcome_showcase_screen.dart';
+import 'admin/admin_shell_screen.dart';
 
 class MainShell extends StatefulWidget {
   const MainShell({super.key});
@@ -17,51 +19,122 @@ class MainShell extends StatefulWidget {
 
 class _MainShellState extends State<MainShell> {
   int _currentIndex = 0;
+  String _exploreCategory = 'All';
+  int _exploreSelectionVersion = 0;
   late AppState _appState;
   late PageController _pageController;
 
   // Lazy loading — only build screens when first visited
   final Set<int> _builtScreens = {0};
+  final List<int> _tabHistory = [];
+  DateTime? _lastBackPressedAt;
 
   int _lastWishlistCount = 0;
   bool _showWishlistBadge = false;
+  bool _wasHasSession = false;
+  bool _wasAdmin = false;
+  bool _showingAdminWorkspace = false;
+  bool _showWelcomeShowcase = true;
 
   @override
   void initState() {
     super.initState();
     _appState = AppState();
+    _wasHasSession = _appState.hasSession;
+    _wasAdmin = _appState.isAdmin;
+    _showingAdminWorkspace = _appState.isAdmin;
     _pageController = PageController(initialPage: 0);
     _appState.addListener(_onStateChanged);
   }
 
   void _onStateChanged() {
     if (!mounted) return;
-    
-    // Fix: When logged out, reset the navigation to avoid Home/Profile desync
-    if (!_appState.isLoggedIn && _currentIndex != 0) {
-      _currentIndex = 0;
-      _builtScreens.clear();
-      _builtScreens.add(0);
-      _pageController.dispose();
-      _pageController = PageController(initialPage: 0);
+
+    // When admin signs in, always show Admin Studio contents first.
+    if (_appState.isAdmin && !_wasAdmin) {
+      _showingAdminWorkspace = true;
+    } else if (!_appState.isAdmin) {
+      _showingAdminWorkspace = false;
     }
+    _wasAdmin = _appState.isAdmin;
+
+    // Reset navigation only on an actual logout transition (session -> logged-out).
+    final hasNowSession = _appState.hasSession;
+    if (_wasHasSession && !hasNowSession) {
+      _showWelcomeShowcase = true;
+      _tabHistory.clear();
+      if (_currentIndex != 0) {
+        _currentIndex = 0;
+        _builtScreens.clear();
+        _builtScreens.add(0);
+        _pageController.dispose();
+        _pageController = PageController(initialPage: 0);
+      }
+    }
+    _wasHasSession = hasNowSession;
     
     final currentCount = _appState.wishlistProducts.length;
-    setState(() {
-      if (currentCount > _lastWishlistCount) _showWishlistBadge = true;
-      if (currentCount == 0) _showWishlistBadge = false;
-      _lastWishlistCount = currentCount;
-    });
+    void applyState() {
+      if (!mounted) return;
+      setState(() {
+        if (currentCount > _lastWishlistCount) _showWishlistBadge = true;
+        if (currentCount == 0) _showWishlistBadge = false;
+        _lastWishlistCount = currentCount;
+      });
+    }
+
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => applyState());
+    } else {
+      applyState();
+    }
   }
 
   void _onTabTapped(int index) {
     if (_currentIndex == index) return;
     setState(() {
+      if (_tabHistory.isEmpty || _tabHistory.last != _currentIndex) {
+        _tabHistory.add(_currentIndex);
+      }
       _currentIndex = index;
       _builtScreens.add(index);
-      if (index == 3 && _showWishlistBadge) _showWishlistBadge = false;
+      if (index == 2 && _showWishlistBadge) _showWishlistBadge = false;
     });
     _pageController.jumpToPage(index);
+  }
+
+  void _openExploreCategory(String category) {
+    setState(() {
+      if (_currentIndex != 1 &&
+          (_tabHistory.isEmpty || _tabHistory.last != _currentIndex)) {
+        _tabHistory.add(_currentIndex);
+      }
+      _exploreCategory = category;
+      _exploreSelectionVersion++;
+      _currentIndex = 1;
+      _builtScreens.add(1);
+    });
+    _pageController.jumpToPage(1);
+  }
+
+  void _handleExitPrompt() {
+    final now = DateTime.now();
+    if (_lastBackPressedAt != null &&
+        now.difference(_lastBackPressedAt!) < const Duration(seconds: 2)) {
+      SystemNavigator.pop();
+      return;
+    }
+    _lastBackPressedAt = now;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        const SnackBar(
+          content: Text('Press back again to exit'),
+          duration: Duration(seconds: 2),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
   }
 
   @override
@@ -75,12 +148,28 @@ class _MainShellState extends State<MainShell> {
   Widget _buildScreen(int index) {
     if (!_builtScreens.contains(index)) return const SizedBox.shrink();
     switch (index) {
-      case 0:  return HomeScreen(appState: _appState);
-      case 1:  return ExploreScreen(appState: _appState);
-      case 2:  return CartScreen(appState: _appState);
-      case 3:  return WishlistScreen(appState: _appState);
-      case 4:  return ProfileScreen(appState: _appState);
-      default: return const SizedBox.shrink();
+      case 0:
+        return HomeScreen(
+          appState: _appState,
+          onCategorySelected: _openExploreCategory,
+        );
+      case 1:
+        return ExploreScreen(
+          appState: _appState,
+          initialCategory: _exploreCategory,
+          selectionVersion: _exploreSelectionVersion,
+        );
+      case 2:
+        return WishlistScreen(appState: _appState);
+      case 3:
+        return ProfileScreen(
+          appState: _appState,
+          onOpenAdminStudio: _appState.isAdmin
+              ? () => setState(() => _showingAdminWorkspace = true)
+              : null,
+        );
+      default:
+        return const SizedBox.shrink();
     }
   }
 
@@ -115,59 +204,74 @@ class _MainShellState extends State<MainShell> {
     );
   }
 
-  // ── Cart badge ────────────────────────────────────────────────────────────
-  Widget _cartBadge(Widget icon) {
-    final count = _appState.cartCount;
-    if (count == 0) return icon;
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        icon,
-        Positioned(
-          right: -8, top: -6,
-          child: Container(
-            padding: const EdgeInsets.all(3),
-            decoration: const BoxDecoration(
-              color: AppTheme.primary,
-              shape: BoxShape.circle,
-            ),
-            constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
-            child: Text(
-              '$count',
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 9,
-                fontWeight: FontWeight.w800,
-              ),
-              textAlign: TextAlign.center,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
-    if (!_appState.isLoggedIn) {
-      return AuthGateScreen(appState: _appState);
+    if (!_appState.hasSession) {
+      if (_showWelcomeShowcase) {
+        return PopScope(
+          canPop: false,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) _handleExitPrompt();
+          },
+          child: WelcomeShowcaseScreen(
+            onContinueToLogin: () =>
+                setState(() => _showWelcomeShowcase = false),
+          ),
+        );
+      }
+      return AuthGateScreen(
+        appState: _appState,
+        onBack: () => setState(() => _showWelcomeShowcase = true),
+      );
+    }
+
+    if (_appState.isAdmin && _showingAdminWorkspace) {
+      return AdminShellScreen(
+        appState: _appState,
+        onOpenStorefront: () => setState(() {
+          _showingAdminWorkspace = false;
+          _tabHistory.clear();
+          _currentIndex = 0;
+          _builtScreens.add(0);
+          _pageController.dispose();
+          _pageController = PageController(initialPage: 0);
+        }),
+      );
     }
 
     final wishlistCount = _appState.wishlistProducts.length;
 
-    return Scaffold(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (_tabHistory.isNotEmpty) {
+          final prevTab = _tabHistory.removeLast();
+          setState(() {
+            _currentIndex = prevTab;
+            _builtScreens.add(prevTab);
+          });
+          _pageController.jumpToPage(prevTab);
+          return;
+        }
+        if (_currentIndex != 0) {
+          setState(() => _currentIndex = 0);
+          _pageController.jumpToPage(0);
+          return;
+        }
+        if (_appState.isAdmin && !_showingAdminWorkspace) {
+          setState(() => _showingAdminWorkspace = true);
+          return;
+        }
+        _handleExitPrompt();
+      },
+      child: Scaffold(
       body: PageView.builder(
         controller: _pageController,
         physics: const NeverScrollableScrollPhysics(),
-        itemCount: 5,
+        itemCount: 4,
         itemBuilder: (_, index) => _buildScreen(index),
       ),
-
-      // ── Style AI FAB — hidden on Cart tab (index 2) ─────────────────────────
-      floatingActionButton: _currentIndex == 2
-          ? null
-          : OutfitFab(appState: _appState),
-      floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
 
       // ── Bottom navigation bar ─────────────────────────────────────────────
       bottomNavigationBar: Container(
@@ -195,11 +299,6 @@ class _MainShellState extends State<MainShell> {
               label: 'Explore',
             ),
             BottomNavigationBarItem(
-              icon: _cartBadge(const Icon(Icons.shopping_bag_outlined)),
-              activeIcon: _cartBadge(const Icon(Icons.shopping_bag_rounded)),
-              label: 'Cart',
-            ),
-            BottomNavigationBarItem(
               icon: _wishlistBadge(
                 const Icon(Icons.favorite_outline_rounded),
                 wishlistCount,
@@ -217,6 +316,7 @@ class _MainShellState extends State<MainShell> {
             ),
           ],
         ),
+      ),
       ),
     );
   }

@@ -4,24 +4,72 @@ import '../models/models.dart';
 import '../theme/app_theme.dart';
 import '../widgets/product_card.dart';
 import '../widgets/shop_logo_button.dart';
+import 'admin/manage_categories_dialog.dart';
 import 'product_detail_screen.dart';
 
 class ExploreScreen extends StatefulWidget {
   final AppState appState;
-  const ExploreScreen({super.key, required this.appState});
+  final String initialCategory;
+  final int selectionVersion;
+  const ExploreScreen({
+    super.key,
+    required this.appState,
+    this.initialCategory = 'All',
+    this.selectionVersion = 0,
+  });
   @override
   State<ExploreScreen> createState() => _ExploreScreenState();
 }
 
-class _ExploreScreenState extends State<ExploreScreen>
-    with SingleTickerProviderStateMixin {
-  String _selectedCategory = 'All';
+class _ExploreScreenState extends State<ExploreScreen> {
+  late String _selectedCategory;
   String _selectedGender = 'All';
   String _sortBy = 'Popular';
   RangeValues _priceRange = const RangeValues(0, 35000);
   final TextEditingController _searchController = TextEditingController();
+  final ScrollController _categoryScrollController = ScrollController();
   String _searchQuery = '';
-  late TabController _tabController;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedCategory = widget.initialCategory;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToSelectedCategory());
+  }
+
+  @override
+  void didUpdateWidget(covariant ExploreScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.selectionVersion != oldWidget.selectionVersion) {
+      setState(() {
+        _selectedGender = 'All';
+        _selectedCategory = widget.initialCategory;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToSelectedCategory());
+    }
+  }
+
+  void _scrollToSelectedCategory() {
+    if (!mounted || !_categoryScrollController.hasClients) return;
+    final idx = _visibleCategoryData.indexWhere((c) => c['name'] == _selectedCategory);
+    if (idx <= 0) {
+      _categoryScrollController.animateTo(
+        0,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOut,
+      );
+      return;
+    }
+    final target = (idx * 96.0).clamp(
+      0.0,
+      _categoryScrollController.position.maxScrollExtent,
+    );
+    _categoryScrollController.animateTo(
+      target,
+      duration: const Duration(milliseconds: 250),
+      curve: Curves.easeOut,
+    );
+  }
 
   final List<String> _sortOptions = [
     'Popular', 'Newest', 'Price: Low to High', 'Price: High to Low', 'Rating',
@@ -39,20 +87,54 @@ class _ExploreScreenState extends State<ExploreScreen>
     {'name': "Kids' Wear",   'icon': Icons.child_care_rounded,    'color': 0xFF00897B},
   ];
 
-  List<String> get _genderCategories {
-    if (_selectedGender == 'All') return [];
-    return genderSections[_selectedGender] ?? [];
+  List<Map<String, dynamic>> get _allCategoryData {
+    final result = List<Map<String, dynamic>>.from(_categoryData);
+    final seen = result.map((e) => (e['name'] as String).toLowerCase()).toSet();
+    for (final c in widget.appState.customCategories) {
+      if (c.name.isNotEmpty && seen.add(c.name.toLowerCase())) {
+        result.add({
+          'name': c.name,
+          'icon': categoryIconForKey(c.iconKey),
+          'color': c.colorValue,
+        });
+      }
+    }
+    return result;
+  }
+
+  List<Map<String, dynamic>> get _visibleCategoryData {
+    final allData = _allCategoryData;
+    if (_selectedGender == 'All') return allData;
+    final allowed = widget.appState.categoriesForGenderTab(_selectedGender);
+    return allData
+        .where((cat) => cat['name'] == 'All' || allowed.contains(cat['name']))
+        .toList();
   }
 
   List<Product> get _filteredProducts {
-    final genderCats = _genderCategories;
     var products = widget.appState.products.where((p) {
       final matchCat = _selectedCategory == 'All' || p.category == _selectedCategory;
-      final matchGender = genderCats.isEmpty || genderCats.contains(p.category);
+      final matchGender =
+          widget.appState.productMatchesGenderFilter(p, _selectedGender);
       final matchPrice = p.price >= _priceRange.start && p.price <= _priceRange.end;
-      final matchSearch = _searchQuery.isEmpty ||
-          p.name.toLowerCase().contains(_searchQuery.toLowerCase()) ||
-          p.category.toLowerCase().contains(_searchQuery.toLowerCase());
+      final q = _searchQuery.trim().toLowerCase();
+      final tokens =
+          q.split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
+      final matchSearch = tokens.isEmpty ||
+          (() {
+            final haystack = [
+              p.name,
+              p.brand,
+              p.category,
+              p.description,
+              ...p.tags,
+              ...p.colors,
+              ...p.sizes,
+              p.price.toInt().toString(),
+              if (p.originalPrice != null) p.originalPrice!.toInt().toString(),
+            ].join(' ').toLowerCase();
+            return tokens.every(haystack.contains);
+          })();
       return matchCat && matchGender && matchPrice && matchSearch;
     }).toList();
 
@@ -69,27 +151,19 @@ class _ExploreScreenState extends State<ExploreScreen>
   }
 
   @override
-  void initState() {
-    super.initState();
-    _tabController = TabController(length: _categoryData.length, vsync: this);
-    _tabController.addListener(() {
-      if (!_tabController.indexIsChanging) {
-        setState(() => _selectedCategory = _categoryData[_tabController.index]['name']);
-      }
-    });
-  }
-
-  @override
   void dispose() {
     _searchController.dispose();
-    _tabController.dispose();
+    _categoryScrollController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final products = _filteredProducts;
-    return Scaffold(
+    return AnimatedBuilder(
+      animation: widget.appState,
+      builder: (context, _) {
+        final products = _filteredProducts;
+        return Scaffold(
       backgroundColor: AppTheme.background,
       body: Column(
         children: [
@@ -141,7 +215,7 @@ class _ExploreScreenState extends State<ExploreScreen>
                     padding: const EdgeInsets.all(12),
                     gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                       crossAxisCount: 2,
-                      childAspectRatio: 0.68,
+                      childAspectRatio: 0.51,
                       crossAxisSpacing: 10,
                       mainAxisSpacing: 10,
                     ),
@@ -163,6 +237,8 @@ class _ExploreScreenState extends State<ExploreScreen>
           ),
         ],
       ),
+        );
+      },
     );
   }
 
@@ -179,7 +255,7 @@ class _ExploreScreenState extends State<ExploreScreen>
               height: 52,
               child: Row(
                 children: [
-                  const ShopLogoButton(),
+                  ShopLogoButton(appState: widget.appState),
                   const Expanded(
                     child: Center(
                       child: Text(
@@ -210,7 +286,6 @@ class _ExploreScreenState extends State<ExploreScreen>
                       onTap: () => setState(() {
                         _selectedGender = g;
                         _selectedCategory = 'All';
-                        _tabController.animateTo(0);
                       }),
                       child: AnimatedContainer(
                         duration: const Duration(milliseconds: 200),
@@ -283,22 +358,21 @@ class _ExploreScreenState extends State<ExploreScreen>
   }
 
   Widget _buildCategoryTabs() {
+    final visibleCategories = _visibleCategoryData;
     return Container(
       color: AppTheme.surface,
       height: 54,
       child: ListView.builder(
+        controller: _categoryScrollController,
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        itemCount: _categoryData.length,
+        itemCount: visibleCategories.length,
         itemBuilder: (_, i) {
-          final cat = _categoryData[i];
+          final cat = visibleCategories[i];
           final selected = _selectedCategory == cat['name'];
           final color = Color(cat['color'] as int);
           return GestureDetector(
-            onTap: () {
-              _tabController.animateTo(i);
-              setState(() => _selectedCategory = cat['name']);
-            },
+            onTap: () => setState(() => _selectedCategory = cat['name']),
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 200),
               margin: const EdgeInsets.only(right: 8),
@@ -318,6 +392,9 @@ class _ExploreScreenState extends State<ExploreScreen>
                   const SizedBox(width: 5),
                   Text(
                     cat['name'],
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
