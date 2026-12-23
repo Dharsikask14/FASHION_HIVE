@@ -1654,6 +1654,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildFeaturedSection() {
     final featured = widget.appState.products.where((p) => p.isFeatured).take(5).toList();
+    if (featured.isEmpty) return const SizedBox.shrink();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1715,6 +1716,46 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildProductGrid() {
     final products = _filteredProducts;
+    if (products.isEmpty) {
+      return SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 36),
+          child: Center(
+            child: widget.appState.isLoadingProducts &&
+                    !widget.appState.isProductsLoaded
+                ? const CircularProgressIndicator(color: AppTheme.primary)
+                : const Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.checkroom_outlined,
+                        size: 46,
+                        color: AppTheme.textLight,
+                      ),
+                      SizedBox(height: 10),
+                      Text(
+                        'No products added yet',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.textPrimary,
+                        ),
+                      ),
+                      SizedBox(height: 4),
+                      Text(
+                        'New dresses uploaded by the store will appear here.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: AppTheme.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+          ),
+        ),
+      );
+    }
     return SliverPadding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
       sliver: SliverGrid(
