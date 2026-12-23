@@ -70,6 +70,44 @@ class Product {
   final bool isTrusted;
   final int stock;
   final List<String> tags;
+  final String shareUrl;
+
+  static const String shareWebHost = 'sivailks.web.app';
+
+  static String buildProductShareUrl(String productId) =>
+      'https://$shareWebHost/product?id=${Uri.encodeComponent(productId)}';
+
+  static String? parseProductIdFromUri(Uri uri) {
+    final scheme = uri.scheme.toLowerCase();
+    final host = uri.host.toLowerCase();
+    if (scheme == 'sivasilks') {
+      final qId = uri.queryParameters['id'] ?? uri.queryParameters['productId'];
+      if (qId != null && qId.trim().isNotEmpty) return qId.trim();
+      if (host == 'product' && uri.pathSegments.isNotEmpty) {
+        final seg = uri.pathSegments.first.trim();
+        if (seg.isNotEmpty) return seg;
+      }
+      if (uri.pathSegments.length >= 2 &&
+          uri.pathSegments[0].toLowerCase() == 'product') {
+        final seg = uri.pathSegments[1].trim();
+        if (seg.isNotEmpty) return seg;
+      }
+      return null;
+    }
+
+    if (scheme == 'https' || scheme == 'http') {
+      final validHost = host == shareWebHost || host == 'sivailks.firebaseapp.com';
+      if (!validHost) return null;
+      final qId = uri.queryParameters['id'] ?? uri.queryParameters['productId'];
+      if (qId != null && qId.trim().isNotEmpty) return qId.trim();
+      if (uri.pathSegments.length >= 2 &&
+          uri.pathSegments[0].toLowerCase() == 'product') {
+        final seg = uri.pathSegments[1].trim();
+        if (seg.isNotEmpty) return seg;
+      }
+    }
+    return null;
+  }
 
   const Product({
     required this.id,
@@ -90,7 +128,11 @@ class Product {
     this.isTrusted = false,
     this.stock = 10,
     this.tags = const [],
+    this.shareUrl = '',
   });
+
+  String get effectiveShareUrl =>
+      shareUrl.trim().isNotEmpty ? shareUrl.trim() : buildProductShareUrl(id);
 
   bool get isOnSale => originalPrice != null && originalPrice! > price;
   double get discountPercentage =>
@@ -115,6 +157,7 @@ class Product {
       'isTrusted': isTrusted,
       'stock': stock,
       'tags': tags,
+      'shareUrl': effectiveShareUrl,
     };
   }
 
@@ -266,6 +309,8 @@ class Product {
       isTrusted: map['isTrusted'] == true,
       stock: map['stock'] ?? 0,
       tags: tags,
+      shareUrl: (map['shareUrl'] as String?)?.trim() ??
+          buildProductShareUrl(documentId),
     );
   }
 }

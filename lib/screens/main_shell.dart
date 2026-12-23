@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import '../data/app_state.dart';
+import '../services/deep_link_service.dart';
 import '../theme/app_theme.dart';
 import 'home_screen.dart';
 import 'explore_screen.dart';
 import 'other_screens.dart' show WishlistScreen;
+import 'product_detail_screen.dart';
 import 'profile_screen.dart';
 import 'auth_screen.dart';
 import 'welcome_showcase_screen.dart';
@@ -35,6 +37,7 @@ class _MainShellState extends State<MainShell> {
   bool _wasAdmin = false;
   bool _showingAdminWorkspace = false;
   bool _showWelcomeShowcase = true;
+  bool _handlingDeepLink = false;
 
   @override
   void initState() {
@@ -45,6 +48,51 @@ class _MainShellState extends State<MainShell> {
     _showingAdminWorkspace = _appState.isAdmin;
     _pageController = PageController(initialPage: 0);
     _appState.addListener(_onStateChanged);
+    DeepLinkService.instance.addListener(_onPendingDeepLink);
+    DeepLinkService.instance.init().then((_) => _checkPendingDeepLink());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _checkPendingDeepLink());
+  }
+
+  void _onPendingDeepLink() {
+    if (!mounted) return;
+    _checkPendingDeepLink();
+  }
+
+  Future<void> _checkPendingDeepLink() async {
+    if (_handlingDeepLink || !mounted) return;
+    final productId = DeepLinkService.instance.consumePendingProductId();
+    if (productId == null || productId.isEmpty) return;
+    _handlingDeepLink = true;
+    try {
+      final product = await _appState.findOrFetchProductById(productId);
+      if (!mounted) return;
+      if (product != null) {
+        if (!_appState.hasSession && _showWelcomeShowcase) {
+          setState(() => _showWelcomeShowcase = false);
+        }
+        await Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => ProductDetailScreen(
+              product: product,
+              appState: _appState,
+            ),
+          ),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Shared product is no longer available.'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } finally {
+      _handlingDeepLink = false;
+      if (mounted && DeepLinkService.instance.pendingProductId != null) {
+        _checkPendingDeepLink();
+      }
+    }
   }
 
   void _onStateChanged() {
@@ -139,6 +187,7 @@ class _MainShellState extends State<MainShell> {
 
   @override
   void dispose() {
+    DeepLinkService.instance.removeListener(_onPendingDeepLink);
     _appState.removeListener(_onStateChanged);
     _appState.dispose();
     _pageController.dispose();

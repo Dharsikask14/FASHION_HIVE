@@ -128,6 +128,7 @@ class AppState extends ChangeNotifier {
   String _userDob = '';
   String _userGender = '';
   String _profileImage = '';
+  String _adminRoleLabel = 'Store Administrator';
 
   bool get isLoggedIn => _firebaseUser != null;
   bool get isAdmin => _isAdmin;
@@ -139,6 +140,7 @@ class AppState extends ChangeNotifier {
   String get userDob => _userDob;
   String get userGender => _userGender;
   String get profileImage => _profileImage;
+  String get adminRoleLabel => _adminRoleLabel;
   String get userId => _firebaseUser?.uid ?? '';
 
   static bool _isAdminEmail(String? email) =>
@@ -465,6 +467,7 @@ class AppState extends ChangeNotifier {
     _userDob = '';
     _userGender = '';
     _profileImage = '';
+    _adminRoleLabel = 'Store Administrator';
     _addresses.clear();
     _wishlistIds.clear();
     _wishlistSizes.clear();
@@ -1055,13 +1058,64 @@ class AppState extends ChangeNotifier {
   Future<void> _activateAdminSession(User user) async {
     _firebaseUser = user;
     _isAdmin = true;
-    _userName = 'Store Admin';
-    _userEmail = (user.email ?? '').trim().toLowerCase();
+    await _loadAdminProfile(user);
     _startAdminUsersListener();
     fetchAdminUsers();
     _loadLocalReadNotificationIds();
     await _loadAdminReadNotificationIds();
     notifyListeners();
+  }
+
+  Future<void> _loadAdminProfile(User user) async {
+    final fallbackName = (user.displayName ?? '').trim();
+    _userName = fallbackName.isNotEmpty ? fallbackName : 'Store Admin';
+    _userEmail = (user.email ?? '').trim().toLowerCase();
+    _userPhone = '';
+    _profileImage = '';
+    _adminRoleLabel = 'Store Administrator';
+
+    try {
+      final prefsDoc =
+          await _db.collection('banners').doc('store_admin_prefs').get();
+      if (prefsDoc.exists && prefsDoc.data() != null) {
+        final d = prefsDoc.data()!;
+        final storedName = (d['adminName'] as String?)?.trim() ?? '';
+        final storedPhone = PhoneUtils.normalizeStoredPhone(
+          (d['adminPhone'] as String?) ?? '',
+          source: 'admin_prefs',
+        );
+        final storedPhoto = (d['adminProfileImage'] as String?) ?? '';
+        final storedRole = (d['adminRoleLabel'] as String?)?.trim() ?? '';
+        if (storedName.isNotEmpty) _userName = storedName;
+        if (storedPhone.isNotEmpty) _userPhone = storedPhone;
+        if (storedPhoto.isNotEmpty) _profileImage = storedPhoto;
+        if (storedRole.isNotEmpty) _adminRoleLabel = storedRole;
+      }
+    } catch (e) {
+      debugPrint('Load admin profile prefs error: $e');
+    }
+
+    if (_userName == 'Store Admin' || _userPhone.isEmpty) {
+      try {
+        final adminSnap = await _db.collection('admin').doc(user.uid).get();
+        if (adminSnap.exists && adminSnap.data() != null) {
+          final d = adminSnap.data()!;
+          final adminName = (d['name'] as String?)?.trim() ?? '';
+          final adminPhone = PhoneUtils.normalizeStoredPhone(
+            (d['phone'] as String?) ?? '',
+            source: 'admin:${user.uid}',
+          );
+          if (_userName == 'Store Admin' && adminName.isNotEmpty) {
+            _userName = adminName;
+          }
+          if (_userPhone.isEmpty && adminPhone.isNotEmpty) {
+            _userPhone = adminPhone;
+          }
+        }
+      } catch (e) {
+        debugPrint('Load admin doc fallback error: $e');
+      }
+    }
   }
 
   // â”€â”€ Login â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -1203,6 +1257,7 @@ class AppState extends ChangeNotifier {
     String? phone,
     String? dob,
     String? gender,
+    String? adminRoleLabel,
   }) async {
     if (_firebaseUser == null) return 'Not logged in';
     if (phone != null && phone.trim().isNotEmpty) {
@@ -1210,6 +1265,35 @@ class AppState extends ChangeNotifier {
       if (err != null) return err;
     }
     try {
+      if (_isAdmin) {
+        final cleanName = name?.trim();
+        final cleanPhone = phone?.trim();
+        final cleanRole = adminRoleLabel?.trim();
+        final adminUpdates = <String, dynamic>{
+          'isSystemConfig': true,
+          'updatedAt': FieldValue.serverTimestamp(),
+        };
+        if (cleanName != null && cleanName.isNotEmpty) {
+          adminUpdates['adminName'] = cleanName;
+          _userName = cleanName;
+          await _firebaseUser!.updateDisplayName(cleanName);
+        }
+        if (cleanPhone != null) {
+          adminUpdates['adminPhone'] = cleanPhone;
+          _userPhone = cleanPhone;
+        }
+        if (cleanRole != null && cleanRole.isNotEmpty) {
+          adminUpdates['adminRoleLabel'] = cleanRole;
+          _adminRoleLabel = cleanRole;
+        }
+        await _db
+            .collection('banners')
+            .doc('store_admin_prefs')
+            .set(adminUpdates, SetOptions(merge: true));
+        notifyListeners();
+        return null;
+      }
+
       final updates = <String, dynamic>{};
       if (name != null && name.isNotEmpty) updates['name'] = name;
       if (phone != null && phone.isNotEmpty) updates['phone'] = phone.trim();
@@ -1234,7 +1318,42 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  // â”€â”€ Upload Profile Image â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  Future<String?> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    final user = _firebaseUser ?? _auth.currentUser;
+    if (user == null) return 'Not logged in';
+    final email = user.email;
+    if (email == null || email.isEmpty) {
+      return 'Could not verify current account email.';
+    }
+    try {
+      final cred = EmailAuthProvider.credential(
+        email: email,
+        password: currentPassword,
+      );
+      await user.reauthenticateWithCredential(cred);
+      await user.updatePassword(newPassword);
+      return null;
+    } on FirebaseAuthException catch (e) {
+      if (e.code == 'wrong-password' ||
+          e.code == 'invalid-credential' ||
+          e.code == 'INVALID_LOGIN_CREDENTIALS') {
+        return 'Current password is incorrect.';
+      }
+      if (e.code == 'weak-password') {
+        return 'New password is too weak.';
+      }
+      if (e.code == 'requires-recent-login') {
+        return 'Session expired. Please log out and sign in again.';
+      }
+      return e.message ?? 'Failed to update password.';
+    } catch (_) {
+      return 'Failed to update password. Please try again.';
+    }
+  }
+
   Future<String?> uploadProfileImage(File imageFile) async {
     try {
       final bytes = await imageFile.readAsBytes();
@@ -1248,10 +1367,18 @@ class AppState extends ChangeNotifier {
       notifyListeners();
 
       if (_firebaseUser != null) {
-        await _db
-            .collection('users')
-            .doc(_firebaseUser!.uid)
-            .set({'profileImage': base64String}, SetOptions(merge: true));
+        if (_isAdmin) {
+          await _db.collection('banners').doc('store_admin_prefs').set({
+            'isSystemConfig': true,
+            'adminProfileImage': base64String,
+            'updatedAt': FieldValue.serverTimestamp(),
+          }, SetOptions(merge: true));
+        } else {
+          await _db
+              .collection('users')
+              .doc(_firebaseUser!.uid)
+              .set({'profileImage': base64String}, SetOptions(merge: true));
+        }
       }
       return null;
     } catch (e) {
@@ -1932,6 +2059,7 @@ class AppState extends ChangeNotifier {
       isTrusted: current.isTrusted,
       stock: current.stock,
       tags: current.tags,
+      shareUrl: current.effectiveShareUrl,
     );
     _locallyMutatedProductIds.add(productId);
     _products[idx] = updated;
@@ -1985,6 +2113,7 @@ class AppState extends ChangeNotifier {
       isTrusted: current.isTrusted,
       stock: clamped,
       tags: current.tags,
+      shareUrl: current.effectiveShareUrl,
     );
     _locallyMutatedProductIds.add(productId);
     _products[idx] = updated;
@@ -2044,6 +2173,7 @@ class AppState extends ChangeNotifier {
       isTrusted: current.isTrusted,
       stock: current.stock,
       tags: current.tags,
+      shareUrl: current.effectiveShareUrl,
     );
     _locallyMutatedProductIds.add(productId);
     _products[idx] = updated;
@@ -2082,6 +2212,7 @@ class AppState extends ChangeNotifier {
       isTrusted: isTrusted,
       stock: current.stock,
       tags: current.tags,
+      shareUrl: current.effectiveShareUrl,
     );
     _locallyMutatedProductIds.add(productId);
     _products[idx] = updated;
@@ -2134,6 +2265,7 @@ class AppState extends ChangeNotifier {
       isTrusted: isTrusted ?? current.isTrusted,
       stock: current.stock,
       tags: tags,
+      shareUrl: current.effectiveShareUrl,
     );
     _locallyMutatedProductIds.add(productId);
     _products[idx] = updated;
@@ -2167,6 +2299,62 @@ class AppState extends ChangeNotifier {
         product: updated,
       );
     }
+  }
+
+  Future<String> ensureProductShareUrlStored(Product product) async {
+    final link = product.effectiveShareUrl;
+    final idx = _products.indexWhere((p) => p.id == product.id);
+    if (idx != -1 && _products[idx].shareUrl != link) {
+      final current = _products[idx];
+      _products[idx] = Product(
+        id: current.id,
+        name: current.name,
+        brand: current.brand,
+        category: current.category,
+        price: current.price,
+        originalPrice: current.originalPrice,
+        imageUrl: current.imageUrl,
+        additionalImages: current.additionalImages,
+        description: current.description,
+        sizes: current.sizes,
+        colors: current.colors,
+        rating: current.rating,
+        reviewCount: current.reviewCount,
+        isNew: current.isNew,
+        isFeatured: current.isFeatured,
+        isTrusted: current.isTrusted,
+        stock: current.stock,
+        tags: current.tags,
+        shareUrl: link,
+      );
+      notifyListeners();
+    }
+    try {
+      await _db.collection('products').doc(product.id).set(
+        {'shareUrl': link},
+        SetOptions(merge: true),
+      );
+    } catch (e) {
+      debugPrint('ensureProductShareUrlStored Firestore note: $e');
+    }
+    return link;
+  }
+
+  Future<Product?> findOrFetchProductById(String productId) async {
+    final trimmed = productId.trim();
+    if (trimmed.isEmpty) return null;
+    for (final p in _products) {
+      if (p.id == trimmed) return p;
+    }
+    try {
+      final doc = await _db.collection('products').doc(trimmed).get();
+      if (doc.exists && doc.data() != null) {
+        return Product.fromMap(doc.data()!, doc.id);
+      }
+    } catch (e) {
+      debugPrint('findOrFetchProductById error: $e');
+    }
+    return null;
   }
 
   Future<void> deleteProduct(String productId) async {

@@ -153,6 +153,46 @@ void main() {
       expect(untrusted.isTrusted, isFalse);
       expect(untrusted.toMap()['isTrusted'], isFalse);
     });
+
+    test('builds, serializes, and parses product deep-link shareUrl', () {
+      final p = Product.fromMap({
+        'name': 'Bridal Silk Saree',
+        'category': 'Sarees',
+      }, 'admin_1730001');
+      expect(
+        p.effectiveShareUrl,
+        'https://sivailks.web.app/product?id=admin_1730001',
+      );
+      expect(
+        p.toMap()['shareUrl'],
+        'https://sivailks.web.app/product?id=admin_1730001',
+      );
+
+      expect(
+        Product.parseProductIdFromUri(
+          Uri.parse('https://sivailks.web.app/product?id=admin_1730001'),
+        ),
+        'admin_1730001',
+      );
+      expect(
+        Product.parseProductIdFromUri(
+          Uri.parse('https://sivailks.firebaseapp.com/product/p_42'),
+        ),
+        'p_42',
+      );
+      expect(
+        Product.parseProductIdFromUri(
+          Uri.parse('sivasilks://product/admin_1730001'),
+        ),
+        'admin_1730001',
+      );
+      expect(
+        Product.parseProductIdFromUri(
+          Uri.parse('https://example.com/product?id=admin_1730001'),
+        ),
+        isNull,
+      );
+    });
   });
 
   group('Database role check (admin vs user)', () {

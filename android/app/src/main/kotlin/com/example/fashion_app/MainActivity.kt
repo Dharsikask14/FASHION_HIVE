@@ -18,14 +18,32 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     companion object {
         private const val CHANNEL = "com.example.fashion_app/notifications"
+        private const val DEEP_LINK_CHANNEL = "com.example.fashion_app/deep_links"
         private const val NOTIF_CHANNEL_ID = "siva_silks_live_alerts"
         private const val NOTIF_CHANNEL_NAME = "Siva Silks Live Alerts"
         private const val REQ_POST_NOTIFICATIONS = 1001
     }
 
+    private var deepLinkChannel: MethodChannel? = null
+    private var initialDeepLink: String? = null
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         ensureChannel()
+        captureInitialIntent(intent)
+
+        deepLinkChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, DEEP_LINK_CHANNEL)
+        deepLinkChannel?.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getInitialLink" -> {
+                    val link = initialDeepLink
+                    initialDeepLink = null
+                    result.success(link)
+                }
+                "getCacheDir" -> result.success(cacheDir.absolutePath)
+                else -> result.notImplemented()
+            }
+        }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
             .setMethodCallHandler { call, result ->
@@ -110,5 +128,29 @@ class MainActivity : FlutterActivity() {
 
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.notify(id, builder.build())
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val link = extractDeepLink(intent)
+        if (!link.isNullOrBlank()) {
+            deepLinkChannel?.invokeMethod("onLink", link)
+        }
+    }
+
+    private fun captureInitialIntent(intent: Intent?) {
+        val link = extractDeepLink(intent)
+        if (!link.isNullOrBlank()) {
+            initialDeepLink = link
+        }
+    }
+
+    private fun extractDeepLink(intent: Intent?): String? {
+        if (intent == null) return null
+        if (Intent.ACTION_VIEW == intent.action) {
+            return intent.dataString
+        }
+        return null
     }
 }

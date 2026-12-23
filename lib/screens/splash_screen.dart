@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../services/deep_link_service.dart';
 import '../widgets/shop_logo.dart';
 import 'main_shell.dart';
 
@@ -45,7 +46,11 @@ class _SplashScreenState extends State<SplashScreen>
     ));
 
     _controller.forward();
-    Future.delayed(const Duration(seconds: 3), () {
+    DeepLinkService.instance.init();
+    final delay = DeepLinkService.instance.pendingProductId != null
+        ? const Duration(milliseconds: 450)
+        : const Duration(seconds: 3);
+    Future.delayed(delay, () {
       if (mounted) {
         Navigator.pushReplacement(
           context,

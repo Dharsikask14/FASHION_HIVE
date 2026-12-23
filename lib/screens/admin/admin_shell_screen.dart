@@ -7,6 +7,7 @@ import '../../widgets/shop_logo.dart';
 import '../shop_info_screen.dart';
 import 'add_product_ai_screen.dart';
 import 'admin_dashboard_screen.dart';
+import 'admin_profile_screen.dart';
 import 'admin_users_screen.dart';
 import 'manage_catalog_screen.dart';
 
@@ -164,6 +165,7 @@ class _AdminShellScreenState extends State<AdminShellScreen> {
         onOpenManageCatalog: () => _goToTab(2, outOfStockOnly: false),
         onOpenOutOfStock: () => _goToTab(2, outOfStockOnly: true),
         onOpenUsers: () => _goToTab(3),
+        onOpenStorefront: _openStorefront,
       ),
       AddProductAiScreen(
         appState: widget.appState,
@@ -242,21 +244,168 @@ class _AdminShellScreenState extends State<AdminShellScreen> {
           ],
         ),
         actions: [
-          TextButton.icon(
-            onPressed: _openStorefront,
-            style: TextButton.styleFrom(foregroundColor: Colors.white),
-            icon: const Icon(Icons.storefront_outlined, size: 18),
-            label: const Text(
-              'Storefront',
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+          Padding(
+            padding: const EdgeInsets.only(right: 10),
+            child: PopupMenuButton<String>(
+              tooltip: 'Admin Options',
+              offset: const Offset(0, 44),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+              color: AppTheme.surface,
+              onSelected: (value) async {
+                if (value == 'profile') {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => AdminProfileScreen(
+                        appState: widget.appState,
+                        onOpenStorefront: _openStorefront,
+                      ),
+                    ),
+                  );
+                } else if (value == 'storefront') {
+                  _openStorefront();
+                } else if (value == 'logout') {
+                  await widget.appState.logout();
+                }
+              },
+              itemBuilder: (_) {
+                final adminName = widget.appState.userName.isNotEmpty
+                    ? widget.appState.userName
+                    : 'Store Admin';
+                final adminEmail = widget.appState.userEmail.isNotEmpty
+                    ? widget.appState.userEmail
+                    : AppState.adminEmail;
+                return [
+                  PopupMenuItem<String>(
+                    value: 'profile',
+                    child: Row(
+                      children: [
+                        CircleAvatar(
+                          radius: 15,
+                          backgroundColor:
+                              AppTheme.primary.withValues(alpha: 0.14),
+                          child: Text(
+                            adminName[0].toUpperCase(),
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                              color: AppTheme.primaryDark,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                adminName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppTheme.textPrimary,
+                                ),
+                              ),
+                              Text(
+                                adminEmail,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  color: AppTheme.textSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        const Icon(
+                          Icons.edit_outlined,
+                          size: 15,
+                          color: AppTheme.primary,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const PopupMenuDivider(height: 1),
+                  const PopupMenuItem<String>(
+                    value: 'storefront',
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.storefront_outlined,
+                          size: 19,
+                          color: AppTheme.primaryDark,
+                        ),
+                        SizedBox(width: 10),
+                        Text(
+                          'Storefront',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                            color: AppTheme.textPrimary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const PopupMenuDivider(height: 1),
+                  const PopupMenuItem<String>(
+                    value: 'logout',
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.logout_rounded,
+                          size: 19,
+                          color: AppTheme.error,
+                        ),
+                        SizedBox(width: 10),
+                        Text(
+                          'Logout',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                            color: AppTheme.error,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ];
+              },
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.3),
+                  ),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.account_circle_outlined,
+                      size: 18,
+                      color: Colors.white,
+                    ),
+                    SizedBox(width: 2),
+                    Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      size: 18,
+                      color: Colors.white,
+                    ),
+                  ],
+                ),
+              ),
             ),
-          ),
-          IconButton(
-            tooltip: 'Log Out Admin',
-            onPressed: () async {
-              await widget.appState.logout();
-            },
-            icon: const Icon(Icons.logout_rounded, size: 20),
           ),
         ],
       ),

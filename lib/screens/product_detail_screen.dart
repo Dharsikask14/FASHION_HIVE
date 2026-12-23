@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:share_plus/share_plus.dart';
 import '../models/models.dart';
 import '../data/app_state.dart';
+import '../services/deep_link_service.dart';
 import '../widgets/product_card.dart';
 import '../widgets/shop_logo.dart';
 import '../widgets/trusted_product_badge.dart';
@@ -369,7 +370,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen>
     );
   }
 
-  String _buildShareMessage(Product product) {
+  String _buildShareMessage(Product product, String shareUrl) {
     final priceLine = product.isOnSale
         ? 'Price: ₹${product.price.toInt()} (MRP ₹${product.originalPrice!.toInt()} • ${product.discountPercentage.round()}% OFF)'
         : 'Price: ₹${product.price.toInt()}';
@@ -383,56 +384,76 @@ class _ProductDetailScreenState extends State<ProductDetailScreen>
       if (product.description.trim().isNotEmpty) '',
       if (product.description.trim().isNotEmpty) product.description.trim(),
       '',
-      'Shop at ${widget.appState.shopAboutInfo.shopName}',
+      'View Product in ${widget.appState.shopAboutInfo.shopName}:',
+      shareUrl,
     ];
     return parts.join('\n');
   }
 
   Future<XFile?> _prepareShareImage(Product product) async {
-    final raw = product.imageUrl.trim();
-    if (raw.isEmpty) return null;
-    try {
-      Uint8List? bytes;
-      var ext = 'jpg';
-      if (raw.startsWith('http://') || raw.startsWith('https://')) {
-        final resp = await http
-            .get(Uri.parse(raw))
-            .timeout(const Duration(seconds: 6));
-        if (resp.statusCode == 200 && resp.bodyBytes.isNotEmpty) {
-          bytes = resp.bodyBytes;
-          if (raw.toLowerCase().contains('.png')) ext = 'png';
-        }
-      } else if (raw.startsWith('assets/')) {
-        final data = await rootBundle.load(raw);
-        bytes = data.buffer.asUint8List();
-        if (raw.toLowerCase().endsWith('.png')) ext = 'png';
-      } else if (raw.startsWith('data:image/')) {
-        final commaIdx = raw.indexOf(',');
-        if (commaIdx != -1) {
-          if (raw.substring(0, commaIdx).contains('png')) ext = 'png';
-          bytes = base64Decode(raw.substring(commaIdx + 1));
-        }
-      } else if (!kIsWeb && File(raw).existsSync()) {
-        return XFile(raw);
-      }
+    final candidates = <String>[
+      if (product.imageUrl.trim().isNotEmpty) product.imageUrl.trim(),
+      for (final extra in product.additionalImages)
+        if (extra.trim().isNotEmpty) extra.trim(),
+    ];
+    if (candidates.isEmpty) return null;
 
-      if (bytes == null || bytes.isEmpty) return null;
-      final mime = ext == 'png' ? 'image/png' : 'image/jpeg';
-      if (kIsWeb) {
-        return XFile.fromData(
-          bytes,
-          mimeType: mime,
-          name: 'siva_silks_product.$ext',
-        );
+    Uint8List? bytes;
+    var ext = 'jpg';
+    for (final raw in candidates) {
+      try {
+        if (raw.startsWith('http://') || raw.startsWith('https://')) {
+          final resp = await http
+              .get(Uri.parse(raw))
+              .timeout(const Duration(seconds: 12));
+          if (resp.statusCode == 200 && resp.bodyBytes.isNotEmpty) {
+            bytes = resp.bodyBytes;
+            if (raw.toLowerCase().contains('.png')) ext = 'png';
+            break;
+          }
+        } else if (raw.startsWith('assets/')) {
+          final data = await rootBundle.load(raw);
+          bytes = data.buffer.asUint8List();
+          if (raw.toLowerCase().endsWith('.png')) ext = 'png';
+          if (bytes.isNotEmpty) break;
+        } else if (raw.startsWith('data:image/')) {
+          final commaIdx = raw.indexOf(',');
+          if (commaIdx != -1) {
+            if (raw.substring(0, commaIdx).contains('png')) ext = 'png';
+            bytes = base64Decode(raw.substring(commaIdx + 1));
+            if (bytes.isNotEmpty) break;
+          }
+        } else if (!kIsWeb && File(raw).existsSync()) {
+          return XFile(raw);
+        }
+      } catch (e) {
+        debugPrint('Share image candidate skipped ($raw): $e');
       }
+    }
+
+    if (bytes == null || bytes.isEmpty) return null;
+    final mime = ext == 'png' ? 'image/png' : 'image/jpeg';
+    if (kIsWeb) {
+      return XFile.fromData(
+        bytes,
+        mimeType: mime,
+        name: 'siva_silks_product.$ext',
+      );
+    }
+
+    try {
+      final cacheDir = await DeepLinkService.getAndroidCacheDir();
+      final baseDir = (cacheDir != null && cacheDir.isNotEmpty)
+          ? cacheDir
+          : Directory.systemTemp.path;
       final safeId = product.id.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
       final tempFile = File(
-        '${Directory.systemTemp.path}${Platform.pathSeparator}siva_silks_$safeId.$ext',
+        '$baseDir${Platform.pathSeparator}siva_silks_$safeId.$ext',
       );
       await tempFile.writeAsBytes(bytes, flush: true);
       return XFile(tempFile.path, mimeType: mime);
     } catch (e) {
-      debugPrint('Share image prep skipped: $e');
+      debugPrint('Share image write failed: $e');
       return null;
     }
   }
@@ -448,7 +469,8 @@ class _ProductDetailScreenState extends State<ProductDetailScreen>
       originRect = offset & renderBox.size;
     }
 
-    final text = _buildShareMessage(product);
+    final shareUrl = await widget.appState.ensureProductShareUrlStored(product);
+    final text = _buildShareMessage(product, shareUrl);
     try {
       final imageFile = await _prepareShareImage(product);
       ShareResult result;

@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.example.fashion_app",
+      "sha256_cert_fingerprints": [
+        "39:7C:48:12:48:91:9E:FC:55:AB:21:39:46:FB:4C:AE:90:2D:DE:CC:D8:74:5E:4F:ED:BD:E0:FA:BD:6E:04:5E"
+      ]
+    }
+  }
+]

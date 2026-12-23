@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../../data/app_state.dart';
@@ -8,6 +10,7 @@ import '../../widgets/product_card.dart';
 import '../../widgets/shop_logo.dart';
 import '../shop_info_screen.dart';
 import '../store_location_map_screens.dart';
+import 'admin_profile_screen.dart';
 import 'manage_banners_screen.dart';
 import 'manage_categories_screen.dart';
 import 'manage_notifications_screen.dart';
@@ -18,6 +21,7 @@ class AdminDashboardScreen extends StatelessWidget {
   final VoidCallback onOpenManageCatalog;
   final VoidCallback onOpenOutOfStock;
   final VoidCallback onOpenUsers;
+  final VoidCallback? onOpenStorefront;
 
   const AdminDashboardScreen({
     super.key,
@@ -26,6 +30,7 @@ class AdminDashboardScreen extends StatelessWidget {
     required this.onOpenManageCatalog,
     required this.onOpenOutOfStock,
     required this.onOpenUsers,
+    this.onOpenStorefront,
   });
 
   @override
@@ -133,7 +138,20 @@ class AdminDashboardScreen extends StatelessWidget {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 12),
+                  _SignedInAdminCard(
+                    appState: appState,
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => AdminProfileScreen(
+                          appState: appState,
+                          onOpenStorefront: onOpenStorefront,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
                   Text(
                     'Upload 2–3 product photos per item, set pricing, and manage store inventory.',
                     style: TextStyle(
@@ -900,6 +918,136 @@ class _StockAlertRow extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _SignedInAdminCard extends StatelessWidget {
+  final AppState appState;
+  final VoidCallback onTap;
+
+  const _SignedInAdminCard({
+    required this.appState,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final name =
+        appState.userName.isNotEmpty ? appState.userName : 'Store Admin';
+    final email = appState.userEmail.isNotEmpty
+        ? appState.userEmail
+        : AppState.adminEmail;
+    final initial = name[0].toUpperCase();
+    final photoB64 = appState.profileImage;
+    Uint8List? decodedBytes;
+    if (photoB64.isNotEmpty) {
+      try {
+        decodedBytes = base64Decode(photoB64);
+      } catch (_) {}
+    }
+
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.1),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: Colors.white.withValues(alpha: 0.2),
+          ),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: AppTheme.secondary.withValues(alpha: 0.25),
+                border: Border.all(
+                  color: AppTheme.secondary.withValues(alpha: 0.7),
+                ),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: decodedBytes != null
+                  ? Image.memory(
+                      decodedBytes,
+                      fit: BoxFit.cover,
+                      gaplessPlayback: true,
+                    )
+                  : Center(
+                      child: Text(
+                        initial,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 15,
+                        ),
+                      ),
+                    ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 1),
+                  Text(
+                    email,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.8),
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.edit_outlined,
+                    size: 12,
+                    color: Color(0xFFFFE082),
+                  ),
+                  SizedBox(width: 4),
+                  Text(
+                    'Profile',
+                    style: TextStyle(
+                      color: Color(0xFFFFE082),
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

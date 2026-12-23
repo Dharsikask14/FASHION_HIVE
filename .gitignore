@@ -46,3 +46,6 @@ build/web/
 # Environment / secrets 
 .env 
 *.env 
+
+# Firebase CLI local cache
+.firebase/
